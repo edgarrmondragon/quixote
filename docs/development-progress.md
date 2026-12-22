@@ -33,6 +33,9 @@ Parquet files with Python (`quixote-engine`) and C++20 APIs.
   Python tests (macOS arm64), 16 relocated C++ SDK consumer checks, and TPC-H
   Q01–Q22 verified against DuckDB 2.0.1 at SF 1.0, SF 10, and SF 100 on both
   Linux x86-64 and Apple Silicon.
+  CI runs the native suites under GCC's ASan and UBSan on Linux: those that read
+  outside data on engine pull requests, and all of them on `main`. No CI job
+  covers the Python bindings, macOS or data races with a sanitizer.
 
 ## High-thread contention (`c9a3c4e`)
 
@@ -349,6 +352,73 @@ Limitations: measured on Linux x86-64 only. The second
 #153; the destination tables grow by doubling, and there are now 32 of them.
 The merge still costs about 1.3 µs for each partial group of Q10's seven keys
 (#148). None of this applies to a `GROUP BY` that spilled to disk.
+
+### Groups for a LIMIT without ORDER BY
+
+`GROUP BY ... LIMIT n` with no `ORDER BY` grouped the whole input and kept `n`
+groups at the end. The order of groups is unspecified, so any `n` complete
+groups are a correct answer. The first context that has seen `n` different keys
+now fixes a test on the key that all of them pass. Every context then drops the
+rows that fail it before it groups them. A context can hold groups from before
+the test was fixed. Those may have lost rows, so finished groups go through the
+same test. A few keys can pass by accident, because the test on a string or a
+tuple is a filter over hashes. They keep all their rows, since the test reads
+only the key.
+
+That holds only if nothing drops a row whose key passes the final test. On
+Parquet an integer key column with no nulls is read first and filtered in the
+scan, which also skips pages and row groups by the chosen values. The final
+test therefore accepts only chosen values of that column. The first version
+accepted accidental ones as well, and about one query in 140 on data built for
+it returned a group without the rows of a skipped row group. The other columns
+are read only for the rows that pass.
+
+A grouping with no aggregates, such as `SELECT DISTINCT ... LIMIT n`, needs no
+test: it stops reading once a context holds `n` groups. It never stores a
+string twice, as other groupings of mostly new strings may, so that it counts
+different groups. The rule covers a second grouping on the leading keys, as
+`COUNT(DISTINCT)` plans it, and limits of up to 16,384 groups including the
+offset.
+
+ClickBench on 99,997,497 rows of Parquet, one socket of a quiet dual 64-core
+EPYC 7763 host, one thread per pinned core, `-O2` builds of `1c91c98` and this
+change. Each value is the best of two or three runs after a warm-up. A range
+covers two or three alternating rounds, and a single value is one round. DuckDB
+is 2.0.1.
+
+| Query | Threads | Before | After | DuckDB |
+| --- | ---: | ---: | ---: | ---: |
+| Q17: `UserID, SearchPhrase`, `LIMIT 10` | 64 | 587–595 ms | 36–39 ms | 277 ms |
+| Q17 | 8 | 1,675 ms | 71 ms | 992 ms |
+| Q17 | 1 | 11,744 ms | 879 ms | |
+| `URL`, `LIMIT 10` | 64 | 1,191–1,197 ms | 275–282 ms | |
+| `UserID` with a sum, `LIMIT 10000` | 64 | 399–427 ms | 72–80 ms | |
+| `COUNT(DISTINCT UserID)` by `SearchPhrase`, `LIMIT 10` | 64 | 308–313 ms | 71–74 ms | |
+| `DISTINCT UserID`, `LIMIT 10` | 64 | 250–256 ms | 16–17 ms | |
+| `DISTINCT URL`, `LIMIT 1000` | 64 | 1,112–1,138 ms | 26 ms | |
+
+The runtime's peak working memory for Q17 at 64 threads fell from 2.3 GiB to
+81–92 MiB.
+
+At 32 threads the 43 ClickBench queries went from 12.09 to 11.34 s and the 22
+TPC-H SQL queries at SF 10 from 1,740 to 1,738 ms, as sums of the medians of
+three alternating rounds. Only Q17 can use the rule. Its reference check counts
+rows only, so its ten groups were compared with a full grouping separately. The
+others matched their references and moved both ways without a cause we know:
+ClickBench Q3 took 12% less time and Q9 3% more, and TPC-H Q16 18% less and Q2
+6% more. Queries with fewer groups than their limit took the same time at 64
+threads. A grouping by `RegionID` with a limit just below its number of groups
+took 46 ms before and 46–49 ms after. The 32-thread runs used the build before
+the final test became exact; Q17 takes the same time on both.
+
+The rule is off where a dropped row or group could hide an error: an expression
+in a key, an aggregate or the `SELECT` list that can fail, such as a modulo or
+a narrowing cast, and a sum of decimals of more than 18 digits. It is off when
+the choice could take more than a sixteenth of the query's memory limit. It is
+also off with `HAVING`, a window or a sort between the grouping and the limit,
+and with nested keys. A string key gets no filter in the scan, so `URL` above
+still decodes and hashes every row. Vortex scans do not take the filter either.
+Apple Silicon was not measured.
 
 ### String keys in hash partitions
 
@@ -835,6 +905,12 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
   went from 2.6 s to 0.16 s, and a `CUBE` of ten columns from 0.74 s to 0.10 s.
   Limitation: a stack that the system does not know, such as a fiber's, is not
   checked.
+- Text casts to `DECIMAL` and `BOOLEAN` in a column, and every number and
+  `BOOLEAN` casts to `VARCHAR`. A constant and a column go through one parser. The
+  integer parser was folded into it and gave the same result as before on
+  300,000 random texts for each of ten numeric types. `FLOAT` to text changed:
+  it printed `0` and `1e+05`, and now prints `0.0` and `100000.0` as DuckDB does.
+  For about 1% of random `FLOAT` values DuckDB prints more digits than are needed.
 - DuckDB's unmodified TPC-H Q01 through Q22 SQL matches DuckDB 2.0.1 names,
   Arrow types, decimal scales, rows and order at SF 0.01
   (`tests/tools/test_tpch_sql.py`) and was checked once at SF 1 on Linux x86-64.
@@ -848,8 +924,12 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
   repeated alias is evaluated each time it is used; a `SELECT` list, and each
   expression in another clause, may expand to 100,000 nodes (a chain of about
   300 aliases, or 100 copies of a subquery); and a subquery cannot see the
-  aliases of the query around it. `ORDER BY name` still takes the first of two
-  outputs with that name, where DuckDB takes the last and PostgreSQL refuses.
+  aliases of the query around it.
+- `ORDER BY name` and `DISTINCT ON (name)` refuse a name that two different
+  outputs share, as PostgreSQL 18 does. Before, they took the first output
+  without a word, where DuckDB takes the last in a `SELECT` and the first after a
+  set operation. Outputs that repeat one expression, such as `k` and `t.k`, can
+  share a name in every clause.
 - **SF 100 through SQL (`37ed0f7`, 64 threads on the 64 cores of one socket
   of a dual EPYC 7763 host):** all 22 queries return the golden answers inside
   the suite's 8 GiB query budget (#118). The largest peak working memory is
@@ -2004,6 +2084,13 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
       values. The test sums past 64 bits and the two agree there.
     - Two distinct operands in one query still sort.
     - Measured on Linux x86-64 only.
+- **`bit_and`, `bit_or`, `bit_xor` and `count_if`:** the bitwise aggregates keep
+  one 64-bit word in the accumulator that `sum` uses. `count_if` is a count of a
+  conditional value and has no engine code. Existing queries gained one test in
+  the kernel for `avg`, `min` and `max`. At one thread TPC-H at SF 1 took up to
+  0.03% more user instructions than `1c91c98`, and ClickBench over three of its
+  files 0.08%. `bit_xor(DISTINCT x)` and `OVER` are not supported.
+
 - **Distinct aggregates are reduced in the grouping pass (#184):** this
   replaces the three notes above. Grouping twice kept an accumulator for
   every distinct (keys, value) in every context, the sorting plan ran on one
