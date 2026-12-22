@@ -38,13 +38,14 @@ void VisitGroupKey(GroupState& groups, KernelScratch& scratch, const BoundExpr& 
     return expr.type == Type::Float32 ? FloatKey(Float32Value(lane)) : FloatKey(FloatValue(lane, expr.type));
   }, [&](uint64_t row) { return IsValid(v, row); });
 }
+// From this many groups on, a grouping no longer fits the nearest caches.
+constexpr size_t kLargeGrouping = 4096;
 }  // namespace
 
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
 namespace {
-// Once a grouping no longer fits the nearest caches, load the slot of a later
-// row, and a little later the group it names.
-constexpr size_t kLargeGrouping = 4096, kSlotAhead = 32, kGroupAhead = 16;
+// Of a large grouping, load the slot of a later row, and a little later the group it names.
+constexpr size_t kSlotAhead = 32, kGroupAhead = 16;
 
 // Interns a string column into every `stride`-th entry of `ids` and `valid`.
 // Input is often sorted or clustered, and a string that repeats the one before
