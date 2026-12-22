@@ -2781,6 +2781,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         return BindAggregateCall(st, ast, cols, *group_env, expected_type);
       }
       if (ast.filter) Fail(ast.pos, "FILTER is only valid on aggregate functions");
+      if (auto bound = BindDateFunction(st, fn, ast, cols, group_env, windows)) return std::move(*bound);
 
       // Conditional & null functions
       if (fn == "coalesce" || fn == "ifnull" || fn == "nvl" || fn == "greatest" || fn == "least") {
@@ -3064,8 +3065,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "quarter") return {v.expr.Quarter(), Type::Int64, false, nullptr};
         return {v.expr.Epoch(), Type::Float64, false, nullptr};
       }
-      if (auto bound = BindDateFunction(st, fn, ast, cols, group_env, windows)) return std::move(*bound);
-      if (fn == "date_part" || fn == "datepart") {
+      if (fn == "date_part") {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_PART requires (unit, expr)");
         const std::string raw_unit = RequireConstString(ast.args[0], "DATE_PART unit");
         std::string unit = detail::FoldAscii(raw_unit);

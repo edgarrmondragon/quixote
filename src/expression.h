@@ -284,8 +284,8 @@ struct BoundExpr {
   std::shared_ptr<const BoundExpr> otherwise;
   std::shared_ptr<const InList> membership;
   int64_t length = 0;
-  std::shared_ptr<const RegexProgram> regex;
   std::shared_ptr<const TimeFormat> time_format;  // what `text` says
+  std::shared_ptr<const RegexProgram> regex;
   std::vector<std::shared_ptr<const BoundExpr>> fields;
 };
 template <typename Visit>

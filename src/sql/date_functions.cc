@@ -43,6 +43,11 @@ class DateFunctionBinder {
     if (fn_ == "to_timestamp") return ToTimestamp();
     if (fn_ == "epoch_ms") return EpochMs();
     if (fn_ == "time_bucket") return TimeBucket();
+    if (fn_ == "datepart") {
+      auto call = ast_;
+      call.text = "date_part";
+      return BindExpr(st_, call, cols_, group_env_, windows_);
+    }
     return std::nullopt;
   }
 
