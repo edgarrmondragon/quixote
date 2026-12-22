@@ -86,6 +86,8 @@ def _load(directory: Path) -> dict:
         raise ValueError(f"{directory}: the engines were not bound to cores, so nobody can say how many they had")
     if any(report.get("summary", {}).get("simd_ok") is False for series in loaded["reports"].values() for report in series.values()):
         raise ValueError(f"{directory}: Quixote ran without its vector code")
+    if any((run.get("environment") or run.get("host_env") or {}).get("temporary_file_system") in ("tmpfs", "ramfs") for run in suite["runs"]):
+        raise ValueError(f"{directory}: temporary files went into memory, so a query that needs them had less memory than another")
     files = (suite.get("rewrite") or {}).get("parquet_version")
     # V1 files that DuckDB wrote are a control, not the published V1 files.
     files = {None: "v1", "V1": "v1-duckdb", "V2": "v2"}[files]

@@ -549,8 +549,21 @@ def test_temporary_files_do_not_go_into_memory(tmp_path: Path, monkeypatch):
     made = subprocess.run([sys.executable, "-c", "import tempfile; print(tempfile.mkdtemp())"], env=suite.runner_environment(),
                           capture_output=True, text=True, check=True).stdout.strip()
     assert Path(made).parent == tmp_path / "build" / "tmp" and "BENCHMARK_LOCK_FD" not in suite.runner_environment()
+    assert suite.host_environment()["temporary_directory"] == "build/tmp"
     monkeypatch.setenv("TMPDIR", "/chosen")
     assert suite.runner_environment()["TMPDIR"] == "/chosen"
+
+
+@pytest.mark.parametrize("mounts", [
+    "/dev/sda2 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /tmp/disk xfs rw 0 0\n",
+    "/dev/disk3s1 on / (ext4, sealed, local)\ntmpfs on /tmp (tmpfs)\n/dev/disk4 on /tmp/disk (xfs, local)\n",
+])
+def test_the_file_system_of_a_directory_is_that_of_its_nearest_mount(mounts: str, monkeypatch):
+    from benchmarks.tpch import suite
+
+    monkeypatch.setattr(Path, "resolve", lambda self: self)  # /tmp is a link on macOS.
+    places = ("/tmp/engine", "/tmp/disk/engine", "/tmpfiles", "/srv/build")
+    assert [suite.file_system(Path(p), mounts) for p in places] == ["tmpfs", "xfs", "ext4", "ext4"]
 
 
 def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):

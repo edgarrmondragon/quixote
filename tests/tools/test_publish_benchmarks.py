@@ -21,7 +21,7 @@ RUNS = {("duckdb", 64): 200.0, (CACHED, 64): 150.0, (OPENED, 64): 100.0}
 
 
 def write_suite(directory: Path, runs: dict[tuple[str, int], float | list[float]], *, clickbench: bool = False, clients: dict | None = None,
-                first_core: int = 0, other_cpus: float = 0.01, commit: str = "f" * 40, **changes) -> None:
+                first_core: int = 0, other_cpus: float = 0.01, temporary: str = "ext4", commit: str = "f" * 40, **changes) -> None:
     """One suite in which every query of a run takes the given time, or the given samples."""
     directory.mkdir(parents=True)
     records = []
@@ -37,6 +37,7 @@ def write_suite(directory: Path, runs: dict[tuple[str, int], float | list[float]
         (directory / name).write_bytes(raw)
         cpus = list(range(first_core, first_core + threads))
         records.append({"engine": engine, "threads": threads, "status": "ok", "result": name, "sha256": hashlib.sha256(raw).hexdigest(),
+                        "host_env" if clickbench else "environment": {"temporary_file_system": temporary},
                         **({"pinned_cpus": cpus, "other_busy_cpus": other_cpus} if clickbench else
                            {"cpus": cpus, "other_cpu_s": other_cpus * 10, "wall_s": 10.0})})
     checks = {engine: {"ok": True, "version": "1.0"} for engine, _ in runs if engine.startswith("duckdb")}
@@ -152,6 +153,7 @@ def test_small_differences_are_equal_in_both_directions(ours, theirs, expected):
     ((["v1-1", "new"],), {"commit": "e" * 40}, "commits"),
     ((["v1-1", "new"],), {"pin": "none"}, "not bound to cores"),
     ((["v1-1", "new"],), {"other_cpus": 6.0}, "other processes used"),
+    ((["v1-1", "new"],), {"temporary": "tmpfs"}, "temporary files went into memory"),
     ((["v1-1", "v1-2"], ["new", "v2-2"]), {**V2, "runs": {(CACHED, 64): 90.0}, "first_core": 64}, "other cores at 64 threads"),
     ((["v1-1", "v1-2"], ["new"]), {**V2, "rewrite": {**V2["rewrite"], "source_manifest_sha256": "2" * 64}}, "not made from the v1 files"),
     ((["v1-1", "new"],), {"clients": {CACHED: {"ok": False, "version": "1.0"}}}, "slower than its own client"),
