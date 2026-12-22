@@ -5,14 +5,14 @@ from collections.abc import Callable
 import json
 from pathlib import Path
 import statistics
-import time
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from benchmarks.clickbench.compare import compare_tables
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS
-from benchmarks.tpch.harness import host_info
+from benchmarks.tpch.cpus import Turns
+from benchmarks.tpch.harness import host_info, time_runs
 
 Normalizer = Callable[[pa.Table, pa.Table], pa.Table]
 
@@ -122,39 +122,42 @@ def verify_query(
 
 def time_queries(
     data_dir: Path,
-    execute: Callable[[int], pa.Table],
+    execute: Callable[[int], pa.Table] | None = None,
     *,
     runs: int,
+    measure: Callable[[int, int], tuple[pa.Table, list[float]]] | None = None,
     queries: list[int] | None = None,
     normalize: Normalizer | None = None,
     rel_tol: float = 1e-5,
     abs_tol: float = 1e-5,
     require_all: bool = True,
 ) -> list[dict]:
-    """Verify then time each query; raise on mismatch when require_all is True."""
+    """Verify then time each query; raise on mismatch when require_all is True.
+
+    `measure` is for clients that time themselves, as in the TPC-H harness.
+    """
     if runs < 1:
         raise ValueError("runs must be at least 1")
     manifest = load_manifest(data_dir)
     records: list[dict] = []
-    for qid in queries if queries is not None else sorted(CLICKBENCH_SPECS):
+    turns = Turns.from_environment()
+    selected = queries if queries is not None else sorted(CLICKBENCH_SPECS)
+    for qid in selected:
         qname = f"Q{qid:02d}"
+        turn: dict = {}
         try:
-            warm = execute(qid)
-            verify_query(
-                data_dir,
-                qid,
-                warm,
-                manifest=manifest,
-                normalize=normalize,
-                rel_tol=rel_tol,
-                abs_tol=abs_tol,
-            )
-
-            samples_ms: list[float] = []
-            for _ in range(runs):
-                t0 = time.perf_counter()
-                execute(qid)
-                samples_ms.append((time.perf_counter() - t0) * 1000.0)
+            with turns.query(last=qid == selected[-1]) as turn:
+                warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
+                verify_query(
+                    data_dir,
+                    qid,
+                    warm,
+                    manifest=manifest,
+                    normalize=normalize,
+                    rel_tol=rel_tol,
+                    abs_tol=abs_tol,
+                )
+                samples_ms = samples_ms or time_runs(lambda: execute(qid), runs, qname)
             med = round(statistics.median(samples_ms), 3)
             records.append(
                 {
@@ -164,6 +167,7 @@ def time_queries(
                     "median_ms": med,
                     "min_ms": round(min(samples_ms), 3),
                     "samples_ms": [round(s, 3) for s in samples_ms],
+                    **({"turn": turn} if turn else {}),
                 }
             )
             print(f"{qname}: median={med:9.1f} ms  rows={warm.num_rows}", flush=True)
@@ -175,6 +179,7 @@ def time_queries(
                     "query": qname,
                     "status": "fail",
                     "error": f"{type(exc).__name__}: {exc}",
+                    **({"turn": turn} if turn else {}),
                 }
             )
             print(f"{qname}: FAIL ({type(exc).__name__}: {exc})", flush=True)

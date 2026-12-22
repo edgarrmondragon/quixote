@@ -1,5 +1,98 @@
 # Query measurements
 
+## Comparing engines
+
+`tpch/suite.py` and `clickbench/suite.py` run every engine on the same files,
+threads and cores, check each answer, and write one result file per engine and
+thread count. `engines.py` lists the configurations of the other engines, with
+the settings, what each keeps in memory between queries and a link to its
+documentation. DuckDB and DataFusion run with their defaults and tuned. Published
+comparisons use DuckDB with its metadata cache. A chart shows one configuration
+of an engine, names its settings, and refuses input that mixes them.
+
+Our scripts call an engine from Python, and such a call can slow it down. With
+`--check-clients` a suite also runs each query through the engine's own client,
+at the highest thread count. It records both times in `suite.json` and fails if
+our script is more than 5% slower in total, or 30% for a query of 100 ms or
+more. DuckDB's client comes from PyPI. DataFusion's has to be built once:
+
+```sh
+cargo install datafusion-cli --version 55.0.0 --locked --root build/clients
+ln -s bin/datafusion-cli build/clients/datafusion-cli
+```
+
+With `--count-reads` a suite also runs each engine once under `strace`, untimed,
+and records how often one query opens a file and reads its footer.
+
+Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
+client. chDB is the same engine in a Python library, but a slower build, so its
+times do not stand for ClickHouse. The suites expect the client at
+`build/clients/clickhouse`:
+
+```sh
+mkdir -p build/clients && cd build/clients
+release=https://github.com/ClickHouse/ClickHouse/releases/download/v26.11.1.2942-stable
+curl -fLO $release/clickhouse-common-static-26.11.1.2942-amd64.tgz
+curl -fL $release/clickhouse-common-static-26.11.1.2942-amd64.tgz.sha512 | sha512sum -c
+tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
+  clickhouse-common-static-26.11.1.2942/usr/bin/clickhouse
+```
+
+A sweep from 64 threads down to one takes hours. To share the machine, pass the
+same lock file to every benchmark on it:
+
+```sh
+uv run --no-sync python benchmarks/tpch/suite.py \
+  --data-dir build/tpch-data/sf100 --out-dir build/tpch-results/duckdb \
+  --engines duckdb,duckdb-metadata-cache --threads 64,32,16,8,4,2,1 \
+  --max-background-cpus 0.5 --lock build/machine.lock
+```
+
+The suite takes the lock before it starts an engine. The engine gives it back
+after the first query that ends 20 seconds or more into its turn, and takes it
+again for the next one. Only CPU use during the turns counts as noise.
+
+`quixote-sql` registers Parquet paths and reads their footers for every query.
+`quixote-sql-open` registers opened scans, which keep their footers in memory
+like DuckDB's metadata cache does. `quixote-sql-open-keys` also declares the
+primary keys of the TPC-H specification, which Quixote then trusts without
+checking them. Published rows declare none.
+
+## TPC-H and ClickBench files with Parquet V2 encodings
+
+`prepare_parquet.py` rewrites a prepared dataset into a new directory with
+DuckDB's `PARQUET_VERSION V2`. It keeps the row order, the configured row group
+size and Zstd, and compares every value with the source before it publishes the
+directory. Pass the new directory as `--data-dir` to any runner.
+
+```sh
+uv run --no-project benchmarks/prepare_parquet.py \
+  --data-dir build/tpch-data/sf10 --out-dir build/tpch-data/sf10-v2 --threads 16
+uv run --no-project benchmarks/tpch/bench_duckdb.py \
+  --data-dir build/tpch-data/sf10-v2 --configuration duckdb-metadata-cache --out duckdb-v2.json
+```
+
+The manifest of the new directory records each column's encodings and size
+before and after. V2 stores integers, dates, timestamps and decimals as
+`DELTA_BINARY_PACKED` and strings as `DELTA_LENGTH_BYTE_ARRAY`, but only where a
+column chunk does not fit a dictionary. Neither benchmark has floating-point
+columns. The recorded sizes count column data. DuckDB 2.1 also writes larger bloom filters than 2.0, so whole files can
+grow while their columns shrink.
+
+ClickBench files prepared by `clickbench/prepare.py` come from PyArrow. To see
+the effect of the encodings alone, compare V2 with a `--parquet-version V1`
+rewrite, not with those files.
+
+To time another DuckDB release, create a separate environment and run the
+runner with its Python:
+
+```sh
+uv venv build/duckdb-dev
+uv pip install --python build/duckdb-dev duckdb==2.1.0.dev2612211253 pyarrow==26.0.0
+build/duckdb-dev/bin/python benchmarks/tpch/bench_duckdb.py \
+  --data-dir build/tpch-data/sf10-v2 --out duckdb-dev-v2.json
+```
+
 ## Numeric grouping
 
 `group_probe ENGINE ROWS CARDINALITY WORKERS CONTEXTS ITERATIONS SKEW` compares

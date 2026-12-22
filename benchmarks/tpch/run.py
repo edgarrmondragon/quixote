@@ -30,18 +30,19 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks.tpch.cpus import core_count, default_thread_counts  # noqa: E402
+from benchmarks.engines import CONFIGURATIONS  # noqa: E402
+from benchmarks.tpch.cpus import core_count, default_thread_counts, stop_children_too  # noqa: E402
 
-ENGINES = ("quixote", "polars", "duckdb", "acero", "datafusion")
-SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", "duckdb", "chdb", "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
+SUMMARY_ENGINES = ("quixote", "quixote-sql", "quixote-sql-open", "quixote-sql-open-keys", "polars", *CONFIGURATIONS, "acero")
 NAMES = {
     "quixote": "Quixote",
     "quixote-sql": "Quixote (SQL)",
+    "quixote-sql-open": "Quixote (SQL, opened scans, no keys)",
+    "quixote-sql-open-keys": "Quixote (SQL, opened scans)",
     "polars": "Polars",
-    "duckdb": "DuckDB",
-    "chdb": "chDB",
+    **{name: config.label for name, config in CONFIGURATIONS.items()},
     "acero": "Acero",
-    "datafusion": "DataFusion",
 }
 OPT_FLAGS = "-O2 -g0 -DNDEBUG"
 
@@ -55,7 +56,15 @@ def run(cmd: list[str]) -> None:
     environment, so drop it and let each command find the project's .venv."""
     print("$ " + " ".join(cmd), flush=True)
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    subprocess.run(cmd, cwd=REPO_ROOT, check=True, env=env)
+    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env)
+    try:
+        code = process.wait()
+    except BaseException:
+        process.terminate()
+        process.wait()
+        raise
+    if code:
+        raise subprocess.CalledProcessError(code, cmd)
 
 
 def _version(tool: str) -> tuple[int, ...] | None:
@@ -115,6 +124,7 @@ def main() -> None:
     parser.add_argument("--skip-build", action="store_true", help="Use the Quixote already installed in .venv")
     parser.add_argument("--pin", choices=("physical", "none"), help="Core binding (default: physical with numactl)")
     args = parser.parse_args()
+    stop_children_too()
 
     data_dir = (args.data_dir or REPO_ROOT / "build" / "tpch-data" / f"sf{args.scale}").resolve()
     out_dir = (args.out_dir or REPO_ROOT / "build" / "tpch-results" / f"sf{args.scale}").resolve()

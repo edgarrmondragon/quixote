@@ -28,9 +28,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import quixote as qe
-from benchmarks import prepare_vortex
+from benchmarks import file_reads, prepare_vortex
 from benchmarks.tpch import harness
 from benchmarks.tpch.compare import compare_tables
+from benchmarks.tpch.cpus import Turns
 from benchmarks.tpch.queries import TPCH_QUERIES
 from benchmarks.tpch.simd_audit import audit_build_simd
 from benchmarks.tpch.spec import TPCH_PRIMARY_KEYS, TPCH_SPECS, TPCH_TABLES
@@ -62,6 +63,7 @@ class QueryEvalRecord:
     duckdb_ms: float | None = None
     duckdb_threads: int | None = None
     ratio_vs_duckdb: float | None = None
+    turn: dict | None = None  # What the machine did during this query, if it is shared.
     error: str | None = None
 
 
@@ -241,6 +243,7 @@ def _execute_query(
     spill_dir: Path | None = None,
     max_spill_bytes: str | int = 0,
     profile: bool = False,
+    query_name: str = "",
 ) -> tuple[pa.Table, QuerySample]:
     with (
         qe.Runtime(
@@ -253,6 +256,7 @@ def _execute_query(
         qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
     ):
         audited, resolve_query = _make_audited_context(session, allowed_paths)
+        file_reads.mark(query_name)
         t0 = time.perf_counter()
         c0 = time.process_time()
         handle = builder(audited, tables_dir)
@@ -261,6 +265,7 @@ def _execute_query(
         table = pa.table(result)
         cpu_ms = (time.process_time() - c0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        file_reads.mark()
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:
@@ -288,6 +293,9 @@ def _execute_sql_query(
     spill_dir: Path | None = None,
     max_spill_bytes: str | int = 0,
     profile: bool = False,
+    query_name: str = "",
+    open_scans: bool = False,
+    primary_keys: bool = False,
 ) -> tuple[pa.Table, QuerySample]:
     with (
         qe.Runtime(
@@ -306,7 +314,10 @@ def _execute_sql_query(
                     f"disallowed table path {resolved}; expected one of "
                     f"{sorted(p.name for p in allowed_paths)} in the verified tables directory"
                 )
-            session.register(name, resolved, primary_key=list(TPCH_PRIMARY_KEYS[name]))
+            # An opened scan has parsed its footers before the timer starts.
+            session.register(name, session.scan_parquet(resolved) if open_scans else resolved,
+                             primary_key=list(TPCH_PRIMARY_KEYS[name]) if primary_keys else None)
+        file_reads.mark(query_name)
         t0 = time.perf_counter()
         c0 = time.process_time()
         query = session.sql(sql_text)
@@ -314,6 +325,7 @@ def _execute_sql_query(
         table = pa.table(result)
         cpu_ms = (time.process_time() - c0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        file_reads.mark()
         del result
         plan_text = query.explain()
         if "stream ->" in plan_text or "table ->" in plan_text:
@@ -346,6 +358,8 @@ def run_eval(
     spill_dir: Path | None = None,
     max_spill_bytes: str | int = 0,
     profile: bool = False,
+    open_scans: bool = False,
+    primary_keys: bool = False,
     build_dir: Path | None = None,
     source_root: Path | None = None,
     skip_hash_check: bool = False,
@@ -354,6 +368,10 @@ def run_eval(
         raise ValueError(f"unknown frontend {frontend!r}; expected 'plans' or 'sql'")
     if file_format not in ("parquet", "vortex") or (file_format == "vortex" and frontend != "sql"):
         raise ValueError("expected Parquet or, for the SQL frontend, Vortex")
+    if open_scans and (frontend != "sql" or file_format != "parquet"):
+        raise ValueError("opened scans need the SQL frontend on Parquet files")
+    if primary_keys and frontend != "sql":
+        raise ValueError("declared primary keys need the SQL frontend")
     if mode == "benchmark" and runs < 1:
         raise ValueError(f"runs must be >= 1 in benchmark mode, got {runs}")
     data_dir = data_dir.resolve()
@@ -371,7 +389,7 @@ def run_eval(
     sql_queries = harness.load_tpch_sql_queries() if frontend == "sql" else {}
 
     records: list[QueryEvalRecord] = []
-    for qid in selected:
+    def evaluate(qid: int) -> QueryEvalRecord:
         qname = f"Q{qid:02d}"
         spec = TPCH_SPECS[qid]
         builder = TPCH_QUERIES[qid]
@@ -397,6 +415,9 @@ def run_eval(
                     spill_dir=spill_dir,
                     max_spill_bytes=max_spill_bytes,
                     profile=profile,
+                    query_name=qname,
+                    open_scans=open_scans,
+                    primary_keys=primary_keys,
                 )
             return _execute_query(
                 builder,
@@ -409,6 +430,7 @@ def run_eval(
                 spill_dir=spill_dir,
                 max_spill_bytes=max_spill_bytes,
                 profile=profile,
+                query_name=qname,
             )
 
         def _compare(actual: pa.Table):
@@ -421,34 +443,28 @@ def run_eval(
             cmp_res = _compare(table)
             del table
             if not cmp_res.ok:
-                records.append(
-                    QueryEvalRecord(
-                        query=qname,
-                        status="fail",
-                        rows=cmp_res.rows,
-                        duckdb_ms=duckdb_ms,
-                        duckdb_threads=duckdb_threads,
-                        error=cmp_res.error,
-                    )
+                return QueryEvalRecord(
+                    query=qname,
+                    status="fail",
+                    rows=cmp_res.rows,
+                    duckdb_ms=duckdb_ms,
+                    duckdb_threads=duckdb_threads,
+                    error=cmp_res.error,
                 )
-                continue
 
             if mode == "correctness" and threads > 1:
                 table_1t, _ = _run_once(1, 1)
                 cmp_1t = _compare(table_1t)
                 del table_1t
                 if not cmp_1t.ok:
-                    records.append(
-                        QueryEvalRecord(
-                            query=qname,
-                            status="fail",
-                            rows=cmp_1t.rows,
-                            duckdb_ms=duckdb_ms,
-                            duckdb_threads=duckdb_threads,
-                            error=f"1-thread mismatch: {cmp_1t.error}",
-                        )
+                    return QueryEvalRecord(
+                        query=qname,
+                        status="fail",
+                        rows=cmp_1t.rows,
+                        duckdb_ms=duckdb_ms,
+                        duckdb_threads=duckdb_threads,
+                        error=f"1-thread mismatch: {cmp_1t.error}",
                     )
-                    continue
 
             samples = [sample]
             if mode == "benchmark":
@@ -475,44 +491,45 @@ def run_eval(
                 if (duckdb_ms and duckdb_ms > 0 and duckdb_threads == threads)
                 else None
             )
-            records.append(
-                QueryEvalRecord(
-                    query=qname,
-                    status="pass",
-                    rows=cmp_res.rows,
-                    median_ms=med_ms,
-                    samples_ms=[round(ms, 3) for ms in wall_samples],
-                    min_ms=min_ms,
-                    cpu_ms=med_cpu,
-                    peak_working_bytes=max(s.peak_working_bytes for s in samples),
-                    peak_spilled_bytes=max(s.peak_spilled_bytes for s in samples),
-                    total_spilled_bytes=max(s.total_spilled_bytes for s in samples),
-                    peak_reserved_bytes=max(s.peak_reserved_bytes for s in samples),
-                    duckdb_ms=duckdb_ms,
-                    duckdb_threads=duckdb_threads,
-                    ratio_vs_duckdb=ratio,
-                )
+            return QueryEvalRecord(
+                query=qname,
+                status="pass",
+                rows=cmp_res.rows,
+                median_ms=med_ms,
+                samples_ms=[round(ms, 3) for ms in wall_samples],
+                min_ms=min_ms,
+                cpu_ms=med_cpu,
+                peak_working_bytes=max(s.peak_working_bytes for s in samples),
+                peak_spilled_bytes=max(s.peak_spilled_bytes for s in samples),
+                total_spilled_bytes=max(s.total_spilled_bytes for s in samples),
+                peak_reserved_bytes=max(s.peak_reserved_bytes for s in samples),
+                duckdb_ms=duckdb_ms,
+                duckdb_threads=duckdb_threads,
+                ratio_vs_duckdb=ratio,
             )
         except NotImplementedError as exc:
-            records.append(
-                QueryEvalRecord(
-                    query=qname,
-                    status="unimplemented",
-                    duckdb_ms=duckdb_ms,
-                    duckdb_threads=duckdb_threads,
-                    error=str(exc),
-                )
+            return QueryEvalRecord(
+                query=qname,
+                status="unimplemented",
+                duckdb_ms=duckdb_ms,
+                duckdb_threads=duckdb_threads,
+                error=str(exc),
             )
         except Exception as exc:
-            records.append(
-                QueryEvalRecord(
-                    query=qname,
-                    status="fail",
-                    duckdb_ms=duckdb_ms,
-                    duckdb_threads=duckdb_threads,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
+            return QueryEvalRecord(
+                query=qname,
+                status="fail",
+                duckdb_ms=duckdb_ms,
+                duckdb_threads=duckdb_threads,
+                error=f"{type(exc).__name__}: {exc}",
             )
+
+    turns = Turns.from_environment()
+    for qid in selected:
+        with turns.query(last=qid == selected[-1]) as turn:
+            record = evaluate(qid)
+        record.turn = turn or None
+        records.append(record)
 
     simd_report = asdict(audit_build_simd(source_root or REPO_ROOT, build_dir))
     passed = sum(1 for r in records if r.status == "pass")
@@ -523,6 +540,8 @@ def run_eval(
         "mode": mode,
         "frontend": frontend,
         "file_format": file_format,
+        "open_scans": open_scans,
+        "primary_keys": primary_keys,
         "profile": profile,
         "memory_limit": memory_limit,
         "query_memory_limit": query_memory_limit,
@@ -592,6 +611,11 @@ def main() -> None:
     parser.add_argument("--frontend", choices=("plans", "sql"), default="plans",
                         help="Run hand-written physical plans or DuckDB's unmodified TPC-H SQL")
     parser.add_argument("--format", choices=("parquet", "vortex"), default="parquet")
+    parser.add_argument("--open-scans", action="store_true",
+                        help="Register opened Parquet scans, whose footers stay in memory, and not paths (SQL only)")
+    parser.add_argument("--declare-primary-keys", action="store_true",
+                        help="Tell Quixote the primary keys of the TPC-H specification, which the files do not state "
+                             "and Quixote does not check (SQL only)")
     parser.add_argument("--queries", type=str, default="", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--io-threads", type=int, default=2)
@@ -630,6 +654,8 @@ def main() -> None:
         build_dir=args.build_dir,
         source_root=args.source_root,
         profile=args.profile,
+        open_scans=args.open_scans,
+        primary_keys=args.declare_primary_keys,
         spill_dir=args.spill_dir,
         max_spill_bytes=int(spill_limit) if spill_limit.isdecimal() else spill_limit,
         skip_hash_check=args.skip_hash_check,

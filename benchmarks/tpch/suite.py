@@ -21,6 +21,7 @@ commands). The other engines run as uv scripts with pinned versions.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -36,7 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks import prepare_vortex
+from benchmarks import bench_client, file_reads, prepare_vortex
+from benchmarks.engines import CONFIGURATIONS
 from benchmarks.tpch import harness
 from benchmarks.tpch.cpus import (
     allowed_cpus,
@@ -45,13 +47,24 @@ from benchmarks.tpch.cpus import (
     children_cpu_seconds,
     monitored_cpus,
     physical_cores,
+    shared_machine,
+    stop_children_too,
+    turn_totals,
     wait_until_quiet,
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", "duckdb", "acero", "datafusion")
-QUIXOTE_ENGINES = ("quixote", "quixote-sql", "quixote-sql-vortex")
-ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", "duckdb", "chdb", "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
+# How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
+# as other engines do with a metadata cache. Only the last SQL one declares primary keys.
+QUIXOTE_ENGINES = {
+    "quixote": [],
+    "quixote-sql": ["--frontend", "sql"],
+    "quixote-sql-open": ["--frontend", "sql", "--open-scans"],
+    "quixote-sql-open-keys": ["--frontend", "sql", "--open-scans", "--declare-primary-keys"],
+    "quixote-sql-vortex": ["--frontend", "sql", "--format", "vortex"],
+}
+ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "acero")
 
 
 def _shown(path: Path) -> str:
@@ -72,22 +85,18 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
             "--memory-limit", args.memory_limit, "--query-memory-limit", args.query_memory_limit,
             "--build-dir", _shown(args.build_dir), "--json-out", _shown(out),
         ]
-        if engine != "quixote":
-            cmd.extend(["--frontend", "sql"])
-        if engine == "quixote-sql-vortex":
-            cmd.extend(["--format", "vortex"])
+        cmd.extend(QUIXOTE_ENGINES[engine])
     elif engine == "polars":
         cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_polars.py", *common]
         env["POLARS_MAX_THREADS"] = str(threads)
-    elif engine == "duckdb":
-        cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_duckdb.py", *common]
-    elif engine == "chdb":
-        cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_chdb.py", *common]
+    elif engine in CONFIGURATIONS:
+        config = CONFIGURATIONS[engine]
+        cmd = ["uv", "run", "--no-project", f"benchmarks/tpch/bench_{config.engine}.py", *common,
+               "--configuration", engine]
+        if config.engine == "datafusion":
+            env["TOKIO_WORKER_THREADS"] = str(threads)
     elif engine == "acero":
         cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_acero.py", *common]
-    elif engine == "datafusion":
-        cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_datafusion.py", *common]
-        env["TOKIO_WORKER_THREADS"] = str(threads)
     else:
         raise ValueError(f"unknown engine {engine}")
     return cmd, env
@@ -108,6 +117,8 @@ def normalize_quixote(out: Path, args: argparse.Namespace, cpus: int | None, *, 
             "io_threads": args.io_threads,
             "memory_limit": args.memory_limit,
             "query_memory_limit": args.query_memory_limit,
+            "open_scans": report.get("open_scans"),
+            "primary_keys": report.get("primary_keys"),
         },
     )
     out.write_text(json.dumps(report, indent=2) + "\n")
@@ -157,6 +168,9 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
     ):
         return False
     if engine == "quixote-sql-vortex" and (report.get("frontend"), report.get("file_format")) != ("sql", "vortex"):
+        return False
+    if engine in QUIXOTE_ENGINES and (bool(report.get("open_scans")), bool(report.get("primary_keys"))) != (
+        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine]):
         return False
     if engine in QUIXOTE_ENGINES and summary.get("simd_ok") is not True:
         return False
@@ -221,9 +235,14 @@ def host_environment() -> dict:
     return found
 
 
-def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
+def runner_environment() -> dict[str, str]:
+    """This process's environment, without its virtual environment and what another suite may have left."""
+    return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}
+
+
+def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
     """Run one engine process tree to completion. False means it was stopped at `timeout`."""
-    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True)
+    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds)
     try:
         code = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -237,6 +256,74 @@ def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
     if code:
         raise subprocess.CalledProcessError(code, cmd)
     return True
+
+
+def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
+                  manifest: dict, save: Callable[[], None]) -> list[str]:
+    """Time each engine through its own client too. Returns the engines that our script slows down."""
+    checks = manifest.setdefault("client_checks", {})
+    for engine in engines:
+        if engine not in CONFIGURATIONS or CONFIGURATIONS[engine].engine not in bench_client.CLIENTS:
+            continue
+        ours = args.out_dir / f"{engine}-{threads}t.json"
+        digest = hashlib.sha256(ours.read_bytes()).hexdigest()
+        if checks.get(engine, {}).get("script_sha256") == digest:
+            continue
+        # Not beside the engine reports, which the charts read.
+        out = args.out_dir / "clients" / ours.name
+        cmd = ["uv", "run", "--no-project", "benchmarks/bench_client.py", "--benchmark", benchmark,
+               "--data-dir", _shown(args.data_dir), "--configuration", engine, "--threads", str(threads),
+               "--runs", str(args.runs), "--out", _shown(out)]
+        if args.queries:
+            cmd.extend(["--queries", args.queries])
+        if pinned:
+            cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
+        if not args.lock:
+            wait_until_quiet(monitored_cpus(pinned), args.max_background_cpus, args.settle_timeout)
+        print(f"== {engine} {threads}t through its own client", flush=True)
+        with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+            run_engine(cmd, {**runner_environment(), **turn_env}, None, lock_fd)
+        raw = out.read_bytes()
+        checks[engine] = {**bench_client.compare(json.loads(ours.read_text()), json.loads(raw)),
+                          "command": cmd, "script_sha256": digest,
+                          "result": f"clients/{out.name}", "sha256": hashlib.sha256(raw).hexdigest()}
+        save()
+        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client", flush=True)
+    return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
+
+
+def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int], manifest: dict,
+                save: Callable[[], None], command: Callable[..., tuple[list[str], dict]]) -> None:
+    """Run each engine once more under strace, and record how often it opens files and reads footers."""
+    recorded = manifest.setdefault("file_reads", {})
+    footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
+    for engine in engines:
+        # ClickHouse's own client runs all of a query's executions in one process, which has no marks.
+        if engine in recorded or engine.endswith("-vortex") or engine == "clickhouse-local":
+            continue
+        directory = args.out_dir / "reads"
+        directory.mkdir(exist_ok=True)
+        trace, report = directory / f"{engine}.trace", directory / f"{engine}.tmp.json"
+        cmd, extra = command(engine, argparse.Namespace(**{**vars(args), "runs": 1}), threads, report)
+        cmd = [*file_reads.STRACE, "-o", _shown(trace), *cmd]
+        if pinned:
+            cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
+        env = {**runner_environment(), **extra, "BENCHMARK_COUNT_READS": "1"}
+        print(f"== {engine} {threads}t under strace", flush=True)
+        try:
+            with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+                run_engine(cmd, {**env, **turn_env}, None, lock_fd)
+            with trace.open(errors="replace") as lines:
+                counts = file_reads.count(lines, footers)
+        finally:
+            trace.unlink(missing_ok=True)
+            report.unlink(missing_ok=True)
+        out = directory / f"{engine}.json"
+        out.write_text(json.dumps(counts, indent=1) + "\n")
+        recorded[engine] = {"threads": threads, **file_reads.summarize(counts), "result": f"reads/{out.name}",
+                            "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+        save()
+        print(f"{engine}: {recorded[engine]['most_footers']}", flush=True)
 
 
 def is_recorded_report(path: Path, engine: str, threads: int, manifest: dict) -> bool:
@@ -274,7 +361,20 @@ def main() -> None:
     parser.add_argument("--run-timeout", type=float, default=None,
                         help="Stop an engine run after this many seconds, record it as timed out and skip that "
                              "engine's lower thread counts")
+    parser.add_argument("--lock", type=Path, default=None,
+                        help="Share the machine: hold this lock file only while queries run, and let other "
+                             "benchmarks that use it run between queries")
+    parser.add_argument("--check-clients", action="store_true",
+                        help="Also time DuckDB and DataFusion through their own clients at the highest thread count, "
+                             "and fail if our scripts are slower (benchmarks/README.md)")
+    parser.add_argument("--count-reads", action="store_true",
+                        help="Also run each engine once under strace, and record how often a query opens a file "
+                             "and reads its footer")
     args = parser.parse_args()
+    args.queries = None
+    stop_children_too()
+    if args.lock and args.run_timeout:
+        parser.error("--run-timeout would count the time spent waiting for --lock")
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus needs /proc/stat to measure other processes, "
                      "and this system has none; run without the limit")
@@ -297,6 +397,7 @@ def main() -> None:
     expected = {
         "data_scale": data_manifest["scale"],
         "dataset_sha256": dataset_fingerprint(data_manifest),
+        **harness.dataset_origin(args.data_dir),
         "source": source_revision(),
         "host": harness.host_info(),
         "pin": args.pin,
@@ -348,7 +449,9 @@ def main() -> None:
                 cmd = ["numactl", f"--physcpubind={cpus}", f"--membind={args.numa_node}", *cmd]
             watched = monitored_cpus(pinned)
             try:
-                background = wait_until_quiet(watched, args.max_background_cpus, args.settle_timeout)
+                # With a lock, the runner waits for a quiet machine at the start of each turn.
+                background = None if args.lock else wait_until_quiet(
+                    watched, args.max_background_cpus, args.settle_timeout)
             except RuntimeError as exc:
                 parser.exit(1, f"{engine} {threads}t: {exc}\n")
             print(f"== {engine} {threads}t: {' '.join(cmd)}", flush=True)
@@ -370,7 +473,10 @@ def main() -> None:
                 "background_cpus_before": background,
             }
             try:
-                if not run_engine(cmd, {**os.environ, **extra_env}, args.run_timeout):
+                with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+                    completed = run_engine(cmd, {**runner_environment(), **extra_env, **turn_env}, args.run_timeout,
+                                           lock_fd)
+                if not completed:
                     tmp_out.unlink(missing_ok=True)
                     print(f"{engine} {threads}t timed out after {args.run_timeout:g} s", flush=True)
                     timed_out[engine] = threads
@@ -400,8 +506,20 @@ def main() -> None:
                 own = children_cpu_seconds() - own_before
                 busy = busy_after - busy_before
                 record.update(benchmark_cpu_s=round(own, 1), other_cpu_s=round(max(0.0, busy - own), 1))
+            if args.lock:
+                # Between turns the machine belonged to others, so only the turns count.
+                turns = turn_totals(json.loads(out.read_text()))
+                record.update(shared=True, elapsed_s=record["wall_s"], wall_s=turns["wall_s"])
+                if "other_cpu_s" in turns:
+                    record.update(benchmark_cpu_s=turns["cpu_s"], other_cpu_s=turns["other_cpu_s"])
             manifest["runs"].append(record)
             save_manifest()
+    top = max(thread_counts)
+    if args.count_reads:
+        count_reads(engines, top, args, cores[:top], manifest, save_manifest, engine_command)
+    if args.check_clients:
+        if slowed := check_clients("tpch", engines, top, args, cores[:top], manifest, save_manifest):
+            parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ JSON shape so `suite.py` and the chart renderer can read every engine alike.
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,9 @@ import time
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from benchmarks import file_reads
 from benchmarks.tpch.compare import compare_tables
+from benchmarks.tpch.cpus import Turns
 from benchmarks.tpch.spec import TPCH_SPECS
 
 Normalizer = Callable[[pa.Table, pa.Table], pa.Table]
@@ -69,6 +72,16 @@ def load_manifest(data_dir: Path) -> dict:
     return json.loads((data_dir / "manifest.json").read_text())
 
 
+def dataset_origin(data_dir: Path) -> dict:
+    """What ties results on files rewritten by prepare_parquet.py to results on the files they came from."""
+    raw = (data_dir / "manifest.json").read_bytes()
+    rewrite = json.loads(raw).get("rewrite")
+    return {
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "rewrite": {k: rewrite[k] for k in ("source_manifest_sha256", "writer", "parquet_version")} if rewrite else None,
+    }
+
+
 def cpu_model() -> str:
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -95,34 +108,50 @@ def host_info() -> dict:
     }
 
 
+def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> list[float]:
+    """Milliseconds until each result is complete. Freeing the result is not timed."""
+    samples_ms: list[float] = []
+    for _ in range(runs):
+        file_reads.mark(query)
+        t0 = time.perf_counter()
+        result = execute()
+        samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        file_reads.mark()
+        del result
+    return samples_ms
+
+
 def time_queries(
     data_dir: Path,
-    execute: Callable[[int], pa.Table],
+    execute: Callable[[int], pa.Table] | None = None,
     *,
     runs: int,
+    measure: Callable[[int, int], tuple[pa.Table, list[float]]] | None = None,
     queries: list[int] | None = None,
     normalize: Normalizer | None = None,
     rel_tol: float = 1e-5,
     abs_tol: float = 1e-5,
 ) -> list[dict]:
-    """Verify then time each query; raise on the first wrong answer."""
+    """Verify then time each query; raise on the first wrong answer.
+
+    Clients that time themselves pass `measure(query, runs)` in place of `execute`. It
+    returns the first answer and the milliseconds of the runs after it.
+    """
     if runs < 1:
         raise ValueError("runs must be at least 1")
     records: list[dict] = []
-    for qid in queries or sorted(TPCH_SPECS):
+    turns = Turns.from_environment()
+    selected = queries or sorted(TPCH_SPECS)
+    for qid in selected:
         qname = f"Q{qid:02d}"
-        warm = execute(qid)
         golden = pq.read_table(data_dir / "golden" / f"q{qid:02d}.parquet")
-        actual = normalize(warm, golden) if normalize else warm
-        cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
-        if not cmp.ok:
-            raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
-
-        samples_ms: list[float] = []
-        for _ in range(runs):
-            t0 = time.perf_counter()
-            execute(qid)
-            samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        with turns.query(last=qid == selected[-1]) as turn:
+            warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
+            actual = normalize(warm, golden) if normalize else warm
+            cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
+            if not cmp.ok:
+                raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
+            samples_ms = samples_ms or time_runs(lambda: execute(qid), runs, qname)
         med = round(statistics.median(samples_ms), 3)
         records.append(
             {
@@ -132,6 +161,7 @@ def time_queries(
                 "median_ms": med,
                 "min_ms": round(min(samples_ms), 3),
                 "samples_ms": [round(s, 3) for s in samples_ms],
+                **({"turn": turn} if turn else {}),
             }
         )
         print(f"{qname}: median={med:9.1f} ms  rows={warm.num_rows}", flush=True)
