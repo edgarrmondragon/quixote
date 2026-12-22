@@ -16,6 +16,7 @@
 #include <numbers>
 #include <ranges>
 #include <sstream>
+#include <tuple>
 #include <unordered_set>
 
 namespace quixote::sql {
@@ -85,7 +86,8 @@ void RecordParamIndex(PlannerState& st, size_t idx, Type target, bool is_default
     if (st.inferred_param_defaults.size() < st.inferred_params->size())
       st.inferred_param_defaults.resize(st.inferred_params->size());
     auto& slot = st.inferred_param_defaults[idx];
-    if (!slot) slot = target;
+    // Int32 stands for knowing nothing, as in CASE or coalesce, so any other default says more.
+    if (!slot || *slot == Type::Int32) slot = target;
   } else {
     auto& cands = (*st.inferred_params)[idx];
     if (std::find(cands.begin(), cands.end(), target) == cands.end()) {
@@ -108,11 +110,16 @@ void RecordParamType(PlannerState& st, const BoundVal& val, Type target) {
   for (size_t idx : val.untyped_params) RecordParamIndex(st, idx, target, false);
 }
 
+}  // namespace
+
 void RecordParamDefault(PlannerState& st, const BoundVal& val, Type target) {
   if (val.literal_ast && val.literal_ast->kind == ExprKind::Param)
     RecordParamIndex(st, static_cast<size_t>(val.literal_ast->param_index - 1), target, true);
   for (size_t idx : val.untyped_params) RecordParamIndex(st, idx, target, true);
 }
+
+namespace {
+
 
 std::string AstSignature(const ExprAst& a) {
   std::ostringstream out;
@@ -144,7 +151,7 @@ std::string AstSignature(const ExprAst& a) {
   return out.str();
 }
 
-// Evaluate constant integer argument (e.g. SUBSTR start/len, ROUND digits, SPLIT_PART index).
+// Evaluate constant integer argument (e.g. ROUND digits, SPLIT_PART index).
 int64_t RequireConstInt(const ExprAst& ast, std::string_view what) {
   if (ast.kind == ExprKind::Number && !ast.flag) return ParseSqlInt64(ast.text, ast.pos);
   if (ast.kind == ExprKind::Unary && ast.text == "-" && ast.args.size() == 1 &&
@@ -742,6 +749,56 @@ bool ReferencesAny(const ExprAst& ast, const std::vector<ColumnRef>& target_cols
 
 }  // namespace
 
+void SettleOnNames(PlannerState& st, ExprAst& condition, const std::vector<Relation>& leaves,
+                   const std::vector<size_t>& starts) {
+  // The columns that `name` could mean in the scope at `level` of `starts`, or none if it means nothing
+  // there.
+  const auto named = [&](const ExprAst& name, size_t level) {
+    const auto fq = detail::FoldAscii(name.qualifier), fn = detail::FoldAscii(name.text);
+    const size_t end = level + 1 < starts.size() ? starts[level + 1] : leaves.size();
+    std::vector<ColumnRef> columns, parents;  // for s.f: f of the table s, or else each column s
+    for (size_t i = starts[level]; i < end; ++i) {
+      for (const auto& c : leaves[i].columns) {
+        if (c.folded_name == fn && (fq.empty() || c.folded_qualifier == fq)) columns.push_back(c);
+        else if (!fq.empty() && c.folded_name == fq) parents.push_back(c);
+      }
+    }
+    if (!columns.empty() || parents.empty()) return columns;
+    (void)ResolveColumn(parents, "", name.qualifier, name.pos);  // fails for two, even if only one has fields
+    if (!ScopeHas(parents, name)) parents.clear();
+    return parents;
+  };
+  const auto settle_name = [&](ExprAst& e) {
+    for (size_t level = starts.size(); level-- > 0;) {
+      const auto columns = named(e, level);
+      if (!columns.empty()) return BindOuterRefsToPhysical(e, {}, columns);
+      // Without parentheses these look like a column, and a later step could take them for one.
+      if (IsNiladicCurrentDate(e) || IsNiladicCurrentTimestamp(e)) {
+        e.text = IsNiladicCurrentDate(e) ? "current_date" : "now";
+        e.kind = ExprKind::Call;
+        return;
+      }
+    }
+    RefuseOuterRead(st, e, {});
+    (void)ResolveColumn({}, e.qualifier, e.text, e.pos);  // fails
+  };
+  const auto settle = [&](auto& self, ExprAst& e) -> void {
+    if (e.kind == ExprKind::Column && e.physical.empty()) return settle_name(e);
+    for (auto& a : e.args) self(self, a);
+    if (!e.subquery) return;
+    auto scope = std::make_shared<OnScope>();
+    scope->parsed = e.subquery;
+    for (size_t i = 0; i < leaves.size(); ++i) {
+      auto& columns = i < starts.back() ? scope->before : scope->join;
+      columns.insert(columns.end(), leaves[i].columns.begin(), leaves[i].columns.end());
+    }
+    auto subquery = std::make_shared<QueryAst>(*e.subquery);
+    subquery->on_scope = std::move(scope);
+    e.subquery = std::move(subquery);
+  };
+  settle(settle, condition);
+}
+
 bool IsAggregateCall(const ExprAst& ast) {
   return ast.kind == ExprKind::Call && !ast.window && IsAggregateName(detail::FoldAscii(ast.text));
 }
@@ -952,6 +1009,7 @@ bool IsFoldableScalar(const detail::ExprNode& n) {
     case Op::Like:
     case Op::LikeExpr:
     case Op::Substr:
+    case Op::Slice:
     case Op::Length:
     case Op::ByteLength:
     case Op::Lower:
@@ -974,6 +1032,8 @@ bool IsFoldableScalar(const detail::ExprNode& n) {
     case Op::InitCap:
     case Op::Ascii:
     case Op::Chr:
+    case Op::Hex:
+    case Op::Md5:
     case Op::Translate:
     case Op::Concat:
     case Op::ConcatWs:
@@ -1111,8 +1171,8 @@ bool IsPureUntypedNullNode(const detail::ExprNode& node) {
   }
 }
 
-// Retypes untyped-null result leaves inside compound conditionals while preserving
-// any conditions/operands (e.g. CASE WHEN 1 % 0 = 0 THEN NULL ELSE NULL END).
+}  // namespace
+
 Expr RewriteUntypedNullExpr(Expr expr, Type target) {
   const auto& node = detail::ExprAccess::Get(expr);
   switch (node.op) {
@@ -1166,7 +1226,6 @@ Expr RewriteUntypedNullExpr(Expr expr, Type target) {
       return LitNull(target);
   }
 }
-}  // namespace
 
 bool IsPureUntypedNullExpr(const Expr& expr) {
   return IsPureUntypedNullNode(detail::ExprAccess::Get(expr));
@@ -2728,11 +2787,16 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
 
     case ExprKind::Subscript: {
       auto container = BindExpr(st, ast.args[0], cols, group_env, windows);
+      if (container.is_untyped_null) container = CoerceTo(st, std::move(container), Type::Utf8, ast.args[0].pos);
       if (container.type.is_list()) {
         const int64_t idx = RequireConstInt(ast.args[1], "list subscript");
         if (idx == 0) return {LitNull(container.type.value_field().type), container.type.value_field().type, false, nullptr};
         const int64_t zero_based = idx > 0 ? idx - 1 : idx;
         return {container.expr.ListElement(zero_based), container.type.value_field().type, false, nullptr};
+      }
+      if (container.type.is_text()) {
+        const Expr at = BindStringPosition(st, ast.args[1], cols, group_env, windows);
+        return {container.expr.Slice(at, at), container.type, false, nullptr};
       }
       if (container.type.id() == TypeId::kMap) {
         const Type kt = container.type.key_field().type;
@@ -3123,6 +3187,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       }
 
       // String functions
+      if (auto bound = BindTextFunction(st, fn, ast, cols, group_env, windows)) return std::move(*bound);
       if (fn == "length" || fn == "char_length" || fn == "character_length") {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
@@ -3130,21 +3195,17 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (v.type.is_list()) return {v.expr.ListLength(), Type::Int64, false, nullptr};
         return {v.expr.Length(), Type::Int64, false, nullptr};
       }
-      if (fn == "octet_length" || fn == "byte_length") {
+      if (fn == "octet_length" || fn == "byte_length" || fn == "strlen") {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Utf8, ast.pos);
         return {v.expr.ByteLength(), Type::Int64, false, nullptr};
       }
-      if (fn == "lower" || fn == "lcase" || fn == "upper" || fn == "ucase" ||
-          fn == "trim" || fn == "btrim" || fn == "ltrim" || fn == "rtrim") {
+      if (fn == "lower" || fn == "lcase" || fn == "upper" || fn == "ucase") {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.pos);
         if (fn == "lower" || fn == "lcase") return {v.expr.Lower(), v.type, false, nullptr};
-        if (fn == "upper" || fn == "ucase") return {v.expr.Upper(), v.type, false, nullptr};
-        if (fn == "ltrim") return {v.expr.LTrim(), v.type, false, nullptr};
-        if (fn == "rtrim") return {v.expr.RTrim(), v.type, false, nullptr};
-        return {v.expr.Trim(), v.type, false, nullptr};
+        return {v.expr.Upper(), v.type, false, nullptr};
       }
       if (fn == "from_hex") {
         // Hex text to bytes, folded at plan time (X'...' literals parse as from_hex): the
@@ -3192,14 +3253,6 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           parts.push_back(std::move(v.expr));
         }
         return {detail::ExprAccess::ConcatWs(std::move(sep.expr), std::move(parts)), Type::Utf8, false, nullptr};
-      }
-      if (fn == "substring" || fn == "substr") {
-        if (ast.args.size() != 2 && ast.args.size() != 3) Fail(ast.pos, fn + " requires 2 or 3 arguments");
-        auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
-        const int64_t start = RequireConstInt(ast.args[1], "SUBSTRING start");
-        const int64_t len = ast.args.size() == 3 ? RequireConstInt(ast.args[2], "SUBSTRING length")
-                                                 : std::numeric_limits<int64_t>::max();
-        return {s.expr.Substr(start, len), s.type, false, nullptr};
       }
       if (fn == "replace") {
         if (ast.args.size() != 3) Fail(ast.pos, "REPLACE requires 3 arguments");
@@ -3392,6 +3445,11 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       if (fn == "list_element" || fn == "array_extract") {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto l = BindExpr(st, ast.args[0], cols, group_env, windows);
+        if (l.is_untyped_null && fn == "array_extract") l = CoerceTo(st, std::move(l), Type::Utf8, ast.args[0].pos);
+        if (l.type.is_text() && fn == "array_extract") {
+          const Expr at = BindStringPosition(st, ast.args[1], cols, group_env, windows);
+          return {l.expr.Slice(at, at), l.type, false, nullptr};
+        }
         if (!l.type.is_list()) Fail(ast.args[0].pos, fn + " requires a list", ErrorCode::Type);
         const int64_t idx = RequireConstInt(ast.args[1], fn + " index");
         if (idx == 0) return {LitNull(l.type.value_field().type), l.type.value_field().type, false, nullptr};
@@ -3519,23 +3577,34 @@ CorrSplit SplitCorrelatedWhere(const ExprAst& where_ast, const std::vector<Colum
   return split;
 }
 
-// The distinct correlation keys the outer relation has, under fresh names.
-Query DemandedOuterKeys(PlannerState& st, const Relation& rel, const std::vector<std::string>& outer_key_names,
-                        std::vector<std::string>& demand_names) {
-  std::vector<Expr> demand_proj;
-  for (const auto& key : outer_key_names) {
-    demand_names.push_back(st.FreshCol("__dk"));
-    demand_proj.push_back(Col(key).Alias(demand_names.back()));
-  }
-  return rel.query.Select(std::move(demand_proj)).Distinct();
-}
-
 // The column a plain column reference names in `rel`, or null for anything else.
 const ColumnRef* PlainColumn(const Relation& rel, const ExprAst& ast) {
   if (ast.kind != ExprKind::Column) return nullptr;
   if (ast.physical.empty()) return ResolveColumn(rel.columns, ast.qualifier, ast.text, ast.pos, true);
   const auto found = std::ranges::find(rel.columns, ast.physical, &ColumnRef::physical);
   return found == rel.columns.end() ? nullptr : &*found;
+}
+
+// The correlation keys the outer relation has, under fresh names, to filter the
+// subquery's rows by. Repeats would only enlarge that filter. A declared key
+// that is still unique rules them out when the correlated columns include it,
+// and finding none costs as much as removing them.
+Query DemandedOuterKeys(PlannerState& st, const Relation& rel, const CorrSplit& split,
+                        const std::vector<std::string>& outer_key_names, std::vector<std::string>& demand_names) {
+  std::vector<Expr> demand_proj;
+  for (const auto& key : outer_key_names) {
+    demand_names.push_back(st.FreshCol("__dk"));
+    demand_proj.push_back(Col(key).Alias(demand_names.back()));
+  }
+  Query keys = rel.query.Select(std::move(demand_proj));
+  std::set<std::string> correlated;
+  for (const auto& [outer, _] : split.corr_eqs) {
+    if (const auto* column = PlainColumn(rel, outer)) correlated.insert(column->physical);
+  }
+  const bool unique = std::ranges::any_of(rel.keys, [&](const KeyDependency& dependency) {
+    return dependency.unique && std::ranges::includes(correlated, std::set(dependency.key.begin(), dependency.key.end()));
+  });
+  return unique ? keys : keys.Distinct();
 }
 
 // Whether an inner join made `a` and `b` equal on every row of `rel`.
@@ -3718,46 +3787,97 @@ bool JoinsByEquality(const QueryAst& sub, const SelectAst& sel, const std::vecto
          (!sel.having || own_rows(*sel.having));
 }
 
+// While a subquery in ON is planned: the columns of `rel` that are not in that join have no name.
+class OnlyNames {
+ public:
+  OnlyNames(Relation& rel, const OnScope* scope) : rel_(rel) {
+    if (!scope) return;
+    for (auto& c : rel.columns) {
+      if (std::ranges::find(scope->join, c.physical, &ColumnRef::physical) != scope->join.end()) continue;
+      names_.emplace(c.physical, std::pair(std::move(c.folded_name), std::move(c.folded_qualifier)));
+      c.folded_name.clear();
+      c.folded_qualifier.clear();
+    }
+  }
+  ~OnlyNames() {
+    for (auto& c : rel_.columns) {
+      const auto it = names_.find(c.physical);
+      if (it != names_.end()) std::tie(c.folded_name, c.folded_qualifier) = std::move(it->second);
+    }
+  }
+  OnlyNames(const OnlyNames&) = delete;
+  OnlyNames& operator=(const OnlyNames&) = delete;
+
+ private:
+  Relation& rel_;
+  std::map<std::string, std::pair<std::string, std::string>> names_;
+};
+
 // A subquery in a form that the functions below can join: itself if it reads no outer column or
 // joins by equality, and otherwise its rows for every combination of the outer columns it reads.
 class JoinableSubquery {
  public:
-  JoinableSubquery(PlannerState& st, Relation& rel, const QueryAst& sub, SubqueryUse use)
-      : sub_(sub), scope_(st, rel.columns, sub) {
-    if (!std::holds_alternative<SelectAst>(sub.body)) return;
-    const CteScope ctes = scope_.PlanCtes(sub);
-    Relation from = scope_.PlanFrom(sub);
-    const OuterReads reads = FindOuterReads(st, sub, from.columns, rel.columns);
+  JoinableSubquery(PlannerState& st, Relation& rel, const std::shared_ptr<QueryAst>& subquery, SubqueryUse use)
+      : st_(st), names_(rel, subquery->on_scope.get()), sub_(*subquery), scope_(st, rel.columns, sub_) {
+    if (!std::holds_alternative<SelectAst>(sub_.body)) return;
+    auto& from = st.FactsOf(subquery).from;
+    const auto find_reads = [&] { return FindOuterReads(st, sub_, *from, rel.columns); };
+    if (from && find_reads().columns.empty()) return;
+    const CteScope ctes = scope_.PlanCtes(sub_);
+    if (!from) {
+      from_ = scope_.PlanFrom(sub_);
+      from = from_->columns;
+    }
+    const OuterReads reads = find_reads();
     if (reads.columns.empty()) return;
-    if (JoinsByEquality(sub, reads.sel, from.columns, rel.columns, use)) {
-      from_ = std::move(from);
+    if (JoinsByEquality(sub_, reads.sel, *from, rel.columns, use)) {
+      columns_ = *from;
       return;
     }
-    unnested_ = UnnestSubquery(st, rel, sub, reads);
+    unnested_ = UnnestSubquery(st, rel, sub_, reads);
     from_ = PlanFromClause(st, std::get<SelectAst>(unnested_->query.body).from.get());
+    columns_ = from_->columns;
   }
   const QueryAst& query() const { return unnested_ ? unnested_->query : sub_; }
   const std::optional<Unnested>& unnested() const { return unnested_; }
-  // The rows of its FROM, if it is correlated.
-  std::optional<Relation> TakeFrom() { return std::move(from_); }
+  // The names of its own columns, if it is correlated.
+  const std::optional<std::vector<ColumnRef>>& columns() const { return columns_; }
+  // Its rows, for a correlated one: those of its FROM that meet the conditions, which read no outer
+  // column. FROM is planned with them so that they become join keys and scan filters, and not a
+  // filter over a cross product (TPC-H Q02).
+  Relation PlanRows(const std::vector<ExprAst>& conditions) {
+    const auto& table = std::get<SelectAst>(query().body).from;
+    if (!conditions.empty() && table) return PlanFromWithPredicates(st_, *table, conditions);
+    Relation rows = from_ ? std::move(*from_) : scope_.PlanFrom(query());
+    if (const auto where = CombineConjuncts(conditions)) {
+      const ExprAst rewritten = DecorrelatePredicate(st_, rows, *where, true);
+      auto pred = CoerceTo(st_, BindExpr(st_, rewritten, rows.columns, nullptr, nullptr, Type::Boolean),
+                           Type::Boolean, rewritten.pos);
+      rows.query = rows.query.Filter(std::move(pred.expr));
+    }
+    return rows;
+  }
 
  private:
+  PlannerState& st_;
+  OnlyNames names_;
   const QueryAst& sub_;
   OuterScope scope_;
   std::optional<Unnested> unnested_;
-  std::optional<Relation> from_;
+  std::optional<Relation> from_;  // the rows of its FROM, if they are planned already
+  std::optional<std::vector<ColumnRef>> columns_;
 };
 
 // Decorrelate a single ScalarSubquery node, adding its result column to `rel`, and return replacement Column AST.
 ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_ast,
                              bool strict_null_rejecting_parent) {
-  JoinableSubquery joinable(st, rel, *sq_ast.subquery, SubqueryUse::Value);
+  JoinableSubquery joinable(st, rel, sq_ast.subquery, SubqueryUse::Value);
   if (joinable.unnested() && joinable.unnested()->single_row) {
     return JoinSingleRow(st, rel, *joinable.unnested(), sq_ast.pos);
   }
   const auto& sub = joinable.query();
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     bool pure_ungrouped_agg = false;
@@ -3788,26 +3908,15 @@ ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_
 
   // Correlated scalar subquery
   // Outer references are bound once, here; every later step binds them by physical name.
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   if (sel.items.size() != 1 || sel.items[0].expr.kind == ExprKind::Star) {
     Fail(sq_ast.pos, "scalar subquery must return exactly 1 column");
   }
-  Relation inner = std::move(*inner_from);
 
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
 
-  // Apply inner-only WHERE predicates (including nested uncorrelated subqueries inside inner!).
-  // Replan the inner FROM with its inner-only predicates so they become join keys
-  // and scan filters instead of a filter over a cross product (TPC-H Q02).
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   // Bind and coerce correlation key pairs.
   std::vector<std::pair<Expr, Type>> outer_key_exprs, inner_key_exprs;
@@ -3874,7 +3983,9 @@ ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_
     // average the quantity of every part to answer for the few parts of one brand).
     // This reads the outer relation a second time, for its keys. The engine evaluates a
     // relation that one query reads twice only once when a second read could differ.
-    if (!st.inferred_params && EstimateCardinality(rel.query) < EstimateCardinality(grouped_inner)) {
+    const bool only_demanded =
+        !st.inferred_params && EstimateCardinality(rel.query) < EstimateCardinality(grouped_inner);
+    if (only_demanded) {
       if (outer_rows) {
         // The outer rows are the rows the subquery reads: group them, under the
         // subquery's names for their columns.
@@ -3888,19 +3999,20 @@ ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_
         grouped_inner = rel.query.Select(std::move(as_table)).GroupBy(std::move(gb_keys), std::move(gb_aggs));
       } else {
         std::vector<std::string> demand_names;
-        Query demanded = DemandedOuterKeys(st, rel, outer_key_names, demand_names);
+        Query demanded = DemandedOuterKeys(st, rel, split, outer_key_names, demand_names);
         grouped_inner = inner.query.Join(demanded, inner_key_names, demand_names, JoinType::LeftSemi)
                             .GroupBy(std::move(gb_keys), std::move(gb_aggs));
       }
     }
 
     // 4. Decide Left vs Inner join optimization (only when mathematically identical),
-    //    and flip build side to whichever input is smaller.
+    //    and flip build side to whichever input is smaller. Groups of demanded keys alone
+    //    never outnumber the outer rows, whatever the estimate says.
     const bool use_inner = strict_null_rejecting_parent && !sel.having &&
                            IsAbsentGroupGuaranteedNull(sel.items[0].expr);
     const JoinType jtype = use_inner ? JoinType::Inner : JoinType::Left;
     if (use_inner) rel.added.reset();
-    const bool flip = !st.inferred_params &&
+    const bool flip = !st.inferred_params && !only_demanded &&
                       EstimateCardinality(rel.query) < EstimateCardinality(grouped_inner);
     rel.query = flip
         ? grouped_inner.Join(rel.query, inner_key_names, outer_key_names, FlipJoinType(jtype))
@@ -3968,7 +4080,7 @@ ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_
   // Rows planned for the outer rows have no other keys.
   if (!joinable.unnested()) {
     std::vector<std::string> demand_names;
-    Query demanded = DemandedOuterKeys(st, rel, outer_key_names, demand_names);
+    Query demanded = DemandedOuterKeys(st, rel, split, outer_key_names, demand_names);
     inner.query = inner.query.Join(demanded, inner_key_names, demand_names, JoinType::LeftSemi);
   }
 
@@ -4021,10 +4133,10 @@ ExprAst DecorrelateOneScalar(PlannerState& st, Relation& rel, const ExprAst& sq_
 // Returns optional residual ExprAst (e.g., for uncorrelated EXISTS) or std::nullopt if fully absorbed into `rel`.
 std::optional<ExprAst> DecorrelateExists(PlannerState& st, Relation& rel, const ExprAst& ex_ast) {
   const bool negated = ex_ast.flag;
-  JoinableSubquery joinable(st, rel, *ex_ast.subquery, SubqueryUse::Existence);
+  JoinableSubquery joinable(st, rel, ex_ast.subquery, SubqueryUse::Existence);
   const auto& sub = joinable.query();
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = PlanQuery(st, sub);
@@ -4039,24 +4151,14 @@ std::optional<ExprAst> DecorrelateExists(PlannerState& st, Relation& rel, const 
 
   // Correlated EXISTS / NOT EXISTS
   // Outer references are bound once, here; every later step binds them by physical name.
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   // As in ordinary SELECT, an aggregate in the select list or ORDER BY makes one global group.
   bool ungrouped_aggregate = false;
   for (const auto& it : sel.items) ungrouped_aggregate = ungrouped_aggregate || ContainsAggregate(it.expr);
   for (const auto& o : sub.order_by) ungrouped_aggregate = ungrouped_aggregate || ContainsAggregate(o.expr);
-  Relation inner = std::move(*inner_from);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-  // Replan the inner FROM with its inner-only predicates so they become join keys
-  // and scan filters instead of a filter over a cross product (TPC-H Q02).
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_key_exprs, inner_key_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -4112,7 +4214,7 @@ ExprAst RewriteScalarsInExpr(PlannerState& st, Relation& rel, const ExprAst& exp
 // 2.0.1 for uncorrelated subqueries and PostgreSQL/SQL-standard 3VL for correlated subqueries).
 ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& in_ast) {
   const bool negated = in_ast.flag;
-  JoinableSubquery joinable(st, rel, *in_ast.subquery, SubqueryUse::Comparison);
+  JoinableSubquery joinable(st, rel, in_ast.subquery, SubqueryUse::Comparison);
   const auto& sub = joinable.query();
   const auto& raw_tuple = in_ast.args[0].args;
   const size_t arity = raw_tuple.size();
@@ -4138,8 +4240,8 @@ ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& i
     return col_ast;
   };
 
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = PlanQuery(st, sub);
@@ -4251,23 +4353,15 @@ ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& i
   }
 
   // Correlated tuple IN / NOT IN mark
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   if (sel.items.size() != arity) {
     Fail(in_ast.pos, "IN subquery must return " + std::to_string(arity) + " columns");
   }
-  Relation inner = std::move(*inner_from);
   // ORDER BY does not affect IN membership, but its expressions must still be valid.
-  ValidateUnevaluatedClauses(st, sub, sel, inner.columns, rel.columns, false, false);
+  ValidateUnevaluatedClauses(st, sub, sel, *own, rel.columns, false, false);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_all_exprs, inner_all_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -4372,7 +4466,7 @@ bool NonNullInValues(const Relation& outer, const Relation& inner) {
 std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, const ExprAst& in_ast) {
   const bool negated = in_ast.flag;
   if (negated && in_ast.args[0].kind == ExprKind::Tuple) return DecorrelateTupleInMark(st, rel, in_ast);
-  JoinableSubquery joinable(st, rel, *in_ast.subquery, SubqueryUse::Comparison);
+  JoinableSubquery joinable(st, rel, in_ast.subquery, SubqueryUse::Comparison);
   const auto& sub = joinable.query();
   if (in_ast.args[0].kind == ExprKind::Tuple) {
     const auto& raw_tuple = in_ast.args[0].args;
@@ -4380,8 +4474,8 @@ std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, co
     std::vector<ExprAst> probe_elems;
     probe_elems.reserve(arity);
     for (const auto& elem : raw_tuple) probe_elems.push_back(DecorrelateScalarSubqueries(st, rel, elem));
-    auto inner_from = joinable.TakeFrom();
-    const bool correlated = inner_from.has_value();
+    const auto& own = joinable.columns();
+    const bool correlated = own.has_value();
     if (!correlated) {
       Relation inner = PlanQuery(st, sub);
       if (inner.columns.size() != arity) {
@@ -4413,23 +4507,15 @@ std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, co
       return std::nullopt;
     }
     // Top-level correlated positive tuple IN -> multi-key LeftSemi / RightSemi.
-    const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+    const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
     if (sel.items.size() != arity) {
       Fail(in_ast.pos, "IN subquery must return " + std::to_string(arity) + " columns");
     }
-    Relation inner = std::move(*inner_from);
     // ORDER BY does not affect IN membership, but its expressions must still be valid.
-    ValidateUnevaluatedClauses(st, sub, sel, inner.columns, rel.columns, false, false);
+    ValidateUnevaluatedClauses(st, sub, sel, *own, rel.columns, false, false);
     CorrSplit split;
-    if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-    if (!split.inner_only.empty() && sel.from) {
-      inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-    } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-      ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-      auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                           Type::Boolean, rewritten.pos);
-      inner.query = inner.query.Filter(std::move(pred.expr));
-    }
+    if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+    Relation inner = joinable.PlanRows(split.inner_only);
     std::vector<std::pair<Expr, Type>> outer_exprs, inner_exprs;
     for (const auto& [o_ast, i_ast] : split.corr_eqs) {
       auto ob = BindExpr(st, o_ast, rel.columns);
@@ -4475,8 +4561,8 @@ std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, co
       break;
     }
   }
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = cached_uncorr ? std::move(*cached_uncorr) : PlanQuery(st, sub);
@@ -4544,28 +4630,18 @@ std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, co
     }
   }
   // Outer references are bound once, here; every later step binds them by physical name.
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   if (sel.items.size() != 1) Fail(in_ast.pos, "IN subquery must return exactly 1 column");
-  Relation inner = std::move(*inner_from);
   // ORDER BY does not affect IN membership, but its expressions must still be valid.
-  ValidateUnevaluatedClauses(st, sub, sel, inner.columns, rel.columns, false, false);
+  ValidateUnevaluatedClauses(st, sub, sel, *own, rel.columns, false, false);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
   if (negated && !split.corr_other.empty()) {
     ExprAst mark_in = in_ast;
     mark_in.args[0] = std::move(probe_ast);
     return DecorrelateInMark(st, rel, mark_in);
   }
-  // Replan the inner FROM with its inner-only predicates so they become join keys
-  // and scan filters instead of a filter over a cross product (TPC-H Q02).
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_corr_exprs, inner_corr_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -4653,10 +4729,10 @@ ExprAst MakeMarkColAst(Relation& rel, std::string mark_phys, bool nullable, Posi
 // by attaching a non-nullable Boolean mark column to `rel`.
 ExprAst DecorrelateExistsMark(PlannerState& st, Relation& rel, const ExprAst& ex_ast) {
   const bool negated = ex_ast.flag;
-  JoinableSubquery joinable(st, rel, *ex_ast.subquery, SubqueryUse::Existence);
+  JoinableSubquery joinable(st, rel, ex_ast.subquery, SubqueryUse::Existence);
   const auto& sub = joinable.query();
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = PlanQuery(st, sub);
@@ -4673,21 +4749,13 @@ ExprAst DecorrelateExistsMark(PlannerState& st, Relation& rel, const ExprAst& ex
     return MakeMarkColAst(rel, mark_p, false, ex_ast.pos);
   }
 
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   bool ungrouped_aggregate = false;
   for (const auto& it : sel.items) ungrouped_aggregate = ungrouped_aggregate || ContainsAggregate(it.expr);
   for (const auto& o : sub.order_by) ungrouped_aggregate = ungrouped_aggregate || ContainsAggregate(o.expr);
-  Relation inner = std::move(*inner_from);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_key_exprs, inner_key_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -4791,7 +4859,7 @@ ExprAst DecorrelateExistsMark(PlannerState& st, Relation& rel, const ExprAst& ex
 // with exact SQL three-valued logic by attaching a nullable Boolean mark column to `rel`.
 ExprAst DecorrelateInMark(PlannerState& st, Relation& rel, const ExprAst& in_ast) {
   const bool negated = in_ast.flag;
-  JoinableSubquery joinable(st, rel, *in_ast.subquery, SubqueryUse::Comparison);
+  JoinableSubquery joinable(st, rel, in_ast.subquery, SubqueryUse::Comparison);
   const auto& sub = joinable.query();
   ExprAst probe_ast = RewriteScalarsInExpr(st, rel, in_ast.args[0], nullptr);
   std::optional<Relation> cached_uncorr;
@@ -4802,8 +4870,8 @@ ExprAst DecorrelateInMark(PlannerState& st, Relation& rel, const ExprAst& in_ast
       break;
     }
   }
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = cached_uncorr ? std::move(*cached_uncorr) : PlanQuery(st, sub);
@@ -4879,21 +4947,13 @@ ExprAst DecorrelateInMark(PlannerState& st, Relation& rel, const ExprAst& in_ast
     }
   }
 
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   if (sel.items.size() != 1) Fail(in_ast.pos, "IN subquery must return exactly 1 column");
-  Relation inner = std::move(*inner_from);
   // ORDER BY does not affect IN membership, but its expressions must still be valid.
-  ValidateUnevaluatedClauses(st, sub, sel, inner.columns, rel.columns, false, false);
+  ValidateUnevaluatedClauses(st, sub, sel, *own, rel.columns, false, false);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_corr_exprs, inner_corr_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -5105,7 +5165,7 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
       (op == "=" || op == "!=" || (is_all ? (op == "<" || op == "<=") : (op == ">" || op == ">=")));
   const bool need_max = !is_in_equiv &&
       (op == "=" || op == "!=" || (is_all ? (op == ">" || op == ">=") : (op == "<" || op == "<=")));
-  JoinableSubquery joinable(st, rel, *q_ast.subquery, SubqueryUse::Comparison);
+  JoinableSubquery joinable(st, rel, q_ast.subquery, SubqueryUse::Comparison);
   const auto& sub = joinable.query();
   ExprAst probe_ast = RewriteScalarsInExpr(st, rel, q_ast.args[0], nullptr);
 
@@ -5125,8 +5185,8 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
     return col_ast;
   };
 
-  auto inner_from = joinable.TakeFrom();
-  const bool correlated = inner_from.has_value();
+  const auto& own = joinable.columns();
+  const bool correlated = own.has_value();
 
   if (!correlated) {
     Relation inner = PlanQuery(st, sub);
@@ -5214,21 +5274,13 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
     }
   }
 
-  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), inner_from->columns, rel.columns);
+  const SelectAst sel = AnnotateSelect(std::get<SelectAst>(sub.body), *own, rel.columns);
   if (sel.items.size() != 1) Fail(q_ast.pos, "ANY/ALL subquery must return exactly 1 column");
-  Relation inner = std::move(*inner_from);
   // ORDER BY does not affect ANY/ALL comparisons, but its expressions must still be valid.
-  ValidateUnevaluatedClauses(st, sub, sel, inner.columns, rel.columns, false, false);
+  ValidateUnevaluatedClauses(st, sub, sel, *own, rel.columns, false, false);
   CorrSplit split;
-  if (sel.where) split = SplitCorrelatedWhere(*sel.where, inner.columns, rel.columns);
-  if (!split.inner_only.empty() && sel.from) {
-    inner = PlanFromWithPredicates(st, *sel.from, split.inner_only);
-  } else if (auto inner_where = CombineConjuncts(split.inner_only)) {
-    ExprAst rewritten = DecorrelatePredicate(st, inner, *inner_where, true);
-    auto pred = CoerceTo(st, BindExpr(st, rewritten, inner.columns, nullptr, nullptr, Type::Boolean),
-                         Type::Boolean, rewritten.pos);
-    inner.query = inner.query.Filter(std::move(pred.expr));
-  }
+  if (sel.where) split = SplitCorrelatedWhere(*sel.where, *own, rel.columns);
+  Relation inner = joinable.PlanRows(split.inner_only);
 
   std::vector<std::pair<Expr, Type>> outer_corr_exprs, inner_corr_exprs;
   for (const auto& [o_ast, i_ast] : split.corr_eqs) {
@@ -5504,11 +5556,18 @@ ExprAst DecorrelatePredicate(PlannerState& st, Relation& rel, const ExprAst& pre
   return *CombineConjuncts(remaining);
 }
 
-bool IsSubqueryCorrelated(PlannerState& st, const QueryAst& sub, const std::vector<ColumnRef>& outer_cols) {
+bool IsSubqueryCorrelated(PlannerState& st, const std::shared_ptr<QueryAst>& subquery,
+                          const std::vector<ColumnRef>& outer_cols) {
+  const auto& sub = *subquery;
   if (!std::holds_alternative<SelectAst>(sub.body)) return false;
   OuterScope scope(st, outer_cols, sub);
-  const CteScope ctes = scope.PlanCtes(sub);
-  return !FindOuterReads(st, sub, scope.PlanFrom(sub).columns, outer_cols).columns.empty();
+  auto& from = st.FactsOf(subquery).from;
+  if (!from) {
+    const CteScope ctes = scope.PlanCtes(sub);
+    auto planned = scope.PlanFrom(sub);
+    from = std::move(planned.columns);
+  }
+  return !FindOuterReads(st, sub, *from, outer_cols).columns.empty();
 }
 
 bool TryApplyUncorrelatedPositiveIn(PlannerState& st, Relation& rel, const ExprAst& probe_ast,
