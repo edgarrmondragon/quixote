@@ -17,7 +17,7 @@ namespace {
 uint64_t Unzigzag(uint64_t value) { return (value >> 1) ^ (uint64_t{0} - (value & 1)); }
 // The format wraps INT32 deltas in 32 bits. DuckDB 2.0 subtracts in 64 bits
 // instead, so a delta, a minimum or a first UINT32 value can need a 33rd bit.
-// Reconstruction is modulo 2^32, so dropping that bit gives the same values.
+// Values are rebuilt modulo 2^32, which restores what DuckDB was given.
 unsigned WireBits(unsigned width) { return width == 32 ? 33 : 64; }
 
 uint64_t LoadWord(const uint8_t* data, size_t bytes) {
