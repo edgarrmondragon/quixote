@@ -31,7 +31,7 @@ from benchmarks import file_reads, prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
 from benchmarks.tpch.cpus import Turns
-from benchmarks.tpch.harness import naming_failure
+from benchmarks.tpch.harness import memory_limit as host_limit, naming_failure
 
 
 @contextlib.contextmanager
@@ -51,11 +51,11 @@ def _session(
         qe.Runtime(
             cpu_threads=cpu_threads,
             io_threads=io_threads,
-            memory_limit=memory_limit,
+            memory_limit=host_limit(memory_limit),
             spill_directory=spill_dir,
             max_spill_bytes=max_spill_bytes,
         ) as runtime,
-        qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
+        qe.Session(runtime, query_memory_limit=host_limit(query_memory_limit)) as session,
     ):
         # An opened scan has parsed its footers before the timer starts.
         session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
@@ -277,8 +277,8 @@ def main() -> None:
         help="Count the initial verified run as the first timed run",
     )
     parser.add_argument("--queries", help="Comma-separated query numbers or ranges, e.g. 0-10,20,28")
-    parser.add_argument("--memory-limit", default="64GiB")
-    parser.add_argument("--query-memory-limit", default="16GiB")
+    parser.add_argument("--memory-limit", default="64GiB", help="A size, or 'default' for the limit of a program that sets none")
+    parser.add_argument("--query-memory-limit", default="16GiB", help="As --memory-limit, for one query")
     parser.add_argument("--max-spill-bytes", default="64GiB")
     parser.add_argument("--spill-dir", type=Path, help="Optional spill directory (default: temporary dir)")
     parser.add_argument("--allow-failures", action="store_true", help="Record failed queries instead of aborting")

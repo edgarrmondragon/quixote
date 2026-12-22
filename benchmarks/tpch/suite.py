@@ -426,8 +426,8 @@ def main() -> None:
     parser.add_argument("--threads", default="8", help="Comma-separated thread counts, run in this order")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--io-threads", type=int, default=8, help="Quixote I/O threads")
-    parser.add_argument("--memory-limit", default="16 GiB", help="Quixote runtime memory limit")
-    parser.add_argument("--query-memory-limit", default="8 GiB", help="Quixote per-query budget")
+    parser.add_argument("--memory-limit", default="default", help="Quixote runtime memory limit, such as '16 GiB'")
+    parser.add_argument("--query-memory-limit", default="default", help="Quixote per-query budget")
     parser.add_argument("--build-dir", type=Path, default=None,
                         help="Quixote build tree for eval.py's SIMD audit (default: the package build "
                              "under build/wheel, else build/dev)")

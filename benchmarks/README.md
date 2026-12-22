@@ -6,9 +6,12 @@
 threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` lists the configurations of the other engines, with
 their settings, what each keeps in memory between queries and a link to its
-documentation. Unless `--engines` says otherwise, the suites run one of them per
-engine. A chart shows one configuration of an engine and names its settings. If a
-directory holds more, choose with `--exclude-engine`.
+documentation. One rule holds for all engines: defaults, unless another setting makes
+the engine faster over a whole suite, and never the result of an earlier query.
+Quixote follows it too, so a suite gives it the memory limits of a program that sets
+none. Unless `--engines` says otherwise, the suites run one configuration per engine.
+A chart shows one configuration of an engine and names its settings. If a directory
+holds more, choose with `--exclude-engine`.
 
 Before a sweep that we publish, we choose a day. Every engine runs in the newest
 stable release that was out by then, and none changes until the sweep is complete.

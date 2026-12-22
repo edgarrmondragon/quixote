@@ -243,11 +243,11 @@ def _session(opened: tuple[qe.Runtime, qe.Session] | None, *, cpu_threads: int, 
         qe.Runtime(
             cpu_threads=cpu_threads,
             io_threads=io_threads,
-            memory_limit=memory_limit,
+            memory_limit=harness.memory_limit(memory_limit),
             spill_directory=spill_dir,
             max_spill_bytes=max_spill_bytes,
         ) as runtime,
-        qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
+        qe.Session(runtime, query_memory_limit=harness.memory_limit(query_memory_limit)) as session,
     ):
         yield runtime, session
 
@@ -661,8 +661,8 @@ def main() -> None:
         action="store_true",
         help="Count the initial correctness run as the first timed run in benchmark mode",
     )
-    parser.add_argument("--memory-limit", default="2 GiB", help="Quixote runtime memory limit")
-    parser.add_argument("--query-memory-limit", default="1 GiB", help="Working memory budget per query")
+    parser.add_argument("--memory-limit", default="2 GiB", help="Quixote runtime memory limit, or 'default'")
+    parser.add_argument("--query-memory-limit", default="1 GiB", help="Working memory budget per query, or 'default'")
     parser.add_argument("--spill-dir", type=Path, help="Directory for temporary files")
     parser.add_argument("--max-spill-bytes", help="Maximum live spill size, e.g. 16 GiB")
     parser.add_argument("--profile", action="store_true", help="Collect an operator profile during each query")

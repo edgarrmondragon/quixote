@@ -129,6 +129,11 @@ def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> li
     return samples_ms
 
 
+def memory_limit(text: str) -> str | None:
+    """A limit for Quixote. "default" is what a program gets that sets none: a share of the host's memory."""
+    return None if text == "default" else text
+
+
 @contextlib.contextmanager
 def naming_failure(query: str):
     """Add the query to an engine's error. The suites record the end of what a failed runner says."""

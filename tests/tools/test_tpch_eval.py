@@ -332,6 +332,7 @@ def test_run_eval_no_warmup_skips_extra_pass(tmp_path: Path, monkeypatch: pytest
 @pytest.mark.parametrize("options", [[], ["--one-runtime"], ["--one-runtime", "--frontend", "sql"]])
 @pytest.mark.parametrize(("runtime_limit", "query_limit", "expected_status"), [
     ("64 MiB", "16 MiB", "pass"),
+    ("default", "default", "pass"),
     ("1 KiB", "16 MiB", "fail"),
     ("64 MiB", "1 KiB", "fail"),
 ])
@@ -370,7 +371,11 @@ def test_eval_cli_reports_memory_for_timed_q6(tmp_path, monkeypatch, capsys, opt
     assert record["status"] == expected_status, record["error"]
     if expected_status == "pass":
         assert len(started) == (1 if options else 3)
-        assert 0 < record["peak_working_bytes"] <= (record["peak_reserved_bytes"] or 16 * 1024**2) <= 16 * 1024**2
+        assert 0 < record["peak_working_bytes"] <= 16 * 1024**2
+        reserved = record["peak_reserved_bytes"]
+        assert (reserved is None) == bool(options)
+        # The default is a share of this host's memory.
+        assert reserved is None or (reserved > 16 * 1024**2 if query_limit == "default" else record["peak_working_bytes"] <= reserved <= 16 * 1024**2)
     else:
         assert "ResourceLimitError" in record["error"]
     assert "Peak MiB" in capsys.readouterr().out

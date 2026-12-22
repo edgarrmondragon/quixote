@@ -275,9 +275,9 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--queries", help="Optional subset of queries, e.g. 0-42")
     parser.add_argument("--io-threads", type=int, default=8)
-    parser.add_argument("--memory-limit", default="64GiB")
-    parser.add_argument("--query-memory-limit", default="16GiB")
-    parser.add_argument("--max-spill-bytes", default="64GiB")
+    parser.add_argument("--memory-limit", default="default", help="Quixote runtime memory limit, such as '64 GiB'")
+    parser.add_argument("--query-memory-limit", default="default", help="Quixote per-query budget")
+    parser.add_argument("--max-spill-bytes", default="0 GiB", help="Quixote's limit for temporary files. By default it writes none")
     parser.add_argument("--allow-failures", action="store_true")
     has_numactl = sys.platform == "linux" and shutil.which("numactl") is not None
     parser.add_argument("--pin", choices=("physical", "none"), default="physical" if has_numactl else "none")
