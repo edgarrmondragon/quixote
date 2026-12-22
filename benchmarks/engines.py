@@ -51,9 +51,9 @@ CONFIGURATIONS = {
         link="https://duckdb.org/docs/2.0/configuration/overview.html",
     ),
     "datafusion": Configuration("datafusion", "DataFusion", keeps="up to 50 MB of footers, and statistics"),
-    # Two settings from its tuning guide, at 64 threads. The larger cache helped 55.0.0 on
-    # TPC-H SF 100 (42.5 s, from 47.6 s). Pushdown helps 56.0.0 on ClickBench (10.8 s, from
-    # 12.5 s), and did not help TPC-H.
+    # Two settings from its tuning guide, in 56.0.0 at 64 threads. A larger cache makes TPC-H
+    # SF 100 faster (36.6 s, from 43.5 s), and not ClickBench. With filter pushdown as well,
+    # both are faster: TPC-H takes 26.9 s, and ClickBench 10.8 s, from 12.5 s.
     "datafusion-metadata-cache": Configuration(
         "datafusion",
         "DataFusion (metadata cache)",

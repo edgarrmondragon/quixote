@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch.cpus import core_count, default_thread_counts, stop_children_too  # noqa: E402
 
-ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-metadata-cache")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-pushdown")
 SUMMARY_ENGINES = ("quixote", "quixote-sql", "quixote-sql-open", "quixote-sql-open-keys", "polars", *CONFIGURATIONS, "acero")
 NAMES = {
     "quixote": "Quixote",

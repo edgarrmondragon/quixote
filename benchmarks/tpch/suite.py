@@ -3,7 +3,7 @@
 Usage:
   uv run --no-sync python benchmarks/tpch/suite.py \\
     --data-dir build/tpch-data/sf100 --out-dir build/tpch-results/sf100 \\
-    --engines quixote,duckdb-metadata-cache,acero,datafusion-metadata-cache --threads 64,32,16,8,4,2,1 --runs 3
+    --engines quixote,duckdb-metadata-cache,acero,datafusion-pushdown --threads 64,32,16,8,4,2,1 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
 results to `<engine>-<threads>t.json`. On Linux with
@@ -57,7 +57,7 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-metadata-cache")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-pushdown")
 # How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
 # as other engines do with a metadata cache. Only the last SQL one declares primary keys.
 QUIXOTE_ENGINES = {
