@@ -1,6 +1,8 @@
-"""Physical core discovery for benchmark runs. Standard library only."""
+"""Physical cores, load and turns for benchmark runs. Standard library only."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import resource
@@ -142,3 +144,87 @@ def wait_until_quiet(cpus: list[int], limit: float | None, timeout: float) -> fl
 def children_cpu_seconds() -> float:
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
+
+
+class Turns:
+    """Share a host with other benchmarks, query by query, through a lock file.
+
+    A turn starts with the lock on a quiet machine. It ends after the first query
+    that finishes `min_s` or more after the turn began, so it lasts at most `min_s`
+    and one query. Each query reports what it and other processes used during it,
+    because the load between turns belongs to someone else.
+    """
+
+    def __init__(self, lock: Path | None, limit: float | None = None, settle_timeout: float = 600.0,
+                 min_s: float = 30.0, pause_s: float = 5.0) -> None:
+        self.lock, self.limit, self.settle_timeout = lock, limit, settle_timeout
+        self.min_s, self.pause_s = min_s, pause_s
+        self.cpus = monitored_cpus([]) if lock else []
+        self.file = None
+
+    @classmethod
+    def from_environment(cls) -> Turns:
+        """The turns a suite asked for with `turn_environment`, or none."""
+        lock, limit = os.environ.get("BENCHMARK_LOCK"), os.environ.get("BENCHMARK_MAX_BACKGROUND_CPUS")
+        return cls(Path(lock) if lock else None, float(limit) if limit else None,
+                   float(os.environ.get("BENCHMARK_SETTLE_TIMEOUT", 600.0)))
+
+    def _begin(self) -> None:
+        import fcntl
+
+        deadline = time.monotonic() + self.settle_timeout
+        while True:
+            self.file = open(self.lock, "a")
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+            busy = background_cpus(self.cpus) if self.limit is not None else None
+            if busy is None or busy <= self.limit:
+                self.started = time.monotonic()
+                return
+            self.end()
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"other processes keep {busy} of the benchmark's CPUs busy (limit {self.limit})")
+            time.sleep(4.0)
+
+    def end(self) -> None:
+        """Let others run, if this is our turn."""
+        if self.file:
+            self.file.close()
+            self.file = None
+
+    @contextmanager
+    def query(self) -> Iterator[dict]:
+        """Hold the machine for one query. Fills the yielded dict afterwards."""
+        usage: dict = {}
+        if not self.lock:
+            yield usage
+            return
+        if not self.file:
+            self._begin()
+        try:
+            busy, own, begin = busy_cpu_seconds(self.cpus), time.process_time(), time.monotonic()
+            yield usage
+            usage.update(wall_s=round(time.monotonic() - begin, 3), cpu_s=round(time.process_time() - own, 3))
+            if busy is not None:
+                other = busy_cpu_seconds(self.cpus) - busy - usage["cpu_s"]
+                usage["other_cpu_s"] = round(max(0.0, other), 3)
+        except BaseException:
+            self.end()
+            raise
+        if time.monotonic() - self.started >= self.min_s:
+            self.end()
+            time.sleep(self.pause_s)
+
+
+def turn_environment(lock: Path, limit: float | None, settle_timeout: float) -> dict[str, str]:
+    """Environment that makes an engine runner take turns on `lock`."""
+    env = {"BENCHMARK_LOCK": str(lock.resolve()), "BENCHMARK_SETTLE_TIMEOUT": str(settle_timeout)}
+    if limit is not None:
+        env["BENCHMARK_MAX_BACKGROUND_CPUS"] = str(limit)
+    return env
+
+
+def turn_totals(report: dict) -> dict[str, float]:
+    """Wall time and CPU use summed over a shared run's queries. Other processes' use is only known on Linux."""
+    turns = [q["turn"] for q in report["queries"] if "turn" in q]
+    return {key: round(sum(t[key] for t in turns), 3)
+            for key in ("wall_s", "cpu_s", "other_cpu_s") if all(key in t for t in turns)}

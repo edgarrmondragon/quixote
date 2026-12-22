@@ -19,6 +19,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from benchmarks.tpch.compare import compare_tables
+from benchmarks.tpch.cpus import Turns
 from benchmarks.tpch.spec import TPCH_SPECS
 
 Normalizer = Callable[[pa.Table, pa.Table], pa.Table]
@@ -95,6 +96,17 @@ def host_info() -> dict:
     }
 
 
+def time_runs(execute: Callable[[], pa.Table], runs: int) -> list[float]:
+    """Milliseconds until each result is complete. Freeing the result is not timed."""
+    samples_ms: list[float] = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        result = execute()
+        samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        del result
+    return samples_ms
+
+
 def time_queries(
     data_dir: Path,
     execute: Callable[[int], pa.Table],
@@ -109,20 +121,17 @@ def time_queries(
     if runs < 1:
         raise ValueError("runs must be at least 1")
     records: list[dict] = []
+    turns = Turns.from_environment()
     for qid in queries or sorted(TPCH_SPECS):
         qname = f"Q{qid:02d}"
-        warm = execute(qid)
         golden = pq.read_table(data_dir / "golden" / f"q{qid:02d}.parquet")
-        actual = normalize(warm, golden) if normalize else warm
-        cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
-        if not cmp.ok:
-            raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
-
-        samples_ms: list[float] = []
-        for _ in range(runs):
-            t0 = time.perf_counter()
-            execute(qid)
-            samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        with turns.query() as turn:
+            warm = execute(qid)
+            actual = normalize(warm, golden) if normalize else warm
+            cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
+            if not cmp.ok:
+                raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
+            samples_ms = time_runs(lambda: execute(qid), runs)
         med = round(statistics.median(samples_ms), 3)
         records.append(
             {
@@ -132,9 +141,11 @@ def time_queries(
                 "median_ms": med,
                 "min_ms": round(min(samples_ms), 3),
                 "samples_ms": [round(s, 3) for s in samples_ms],
+                **({"turn": turn} if turn else {}),
             }
         )
         print(f"{qname}: median={med:9.1f} ms  rows={warm.num_rows}", flush=True)
+    turns.end()
     return records
 
 

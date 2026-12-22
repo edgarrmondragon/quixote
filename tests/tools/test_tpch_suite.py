@@ -60,6 +60,51 @@ def test_time_queries_rejects_wrong_answer_before_timing(tmp_path: Path):
     assert calls == [6]
 
 
+def test_a_runner_holds_the_shared_machine_only_while_queries_run(tmp_path: Path, monkeypatch):
+    fcntl = pytest.importorskip("fcntl")
+    lock = tmp_path / "machine.lock"
+    lock.touch()
+
+    def held() -> bool:
+        with lock.open() as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+
+    during, between = [], []
+    turns = cpus.Turns(lock, min_s=0.0, pause_s=0.0)
+    for _ in range(2):
+        with turns.query():
+            during.append(held())
+        between.append(held())
+    assert (during, between) == ([True, True], [False, False])
+
+    # Short queries share one turn, and a failed query gives the machine back.
+    turns = cpus.Turns(lock, min_s=3600.0)
+    with turns.query():
+        pass
+    assert held()
+    with pytest.raises(RuntimeError, match="wrong answer"), turns.query():
+        raise RuntimeError("wrong answer")
+    assert not held()
+
+
+def test_a_shared_run_counts_only_its_own_turns(tmp_path: Path, monkeypatch):
+    pytest.importorskip("fcntl")
+    data_dir = _dataset(tmp_path, _revenue("123.4500"))
+    monkeypatch.setenv("BENCHMARK_LOCK", str(tmp_path / "machine.lock"))
+    clock = iter((100.0, 107.0))  # CPU seconds used on the machine before and after the query
+    monkeypatch.setattr(cpus, "busy_cpu_seconds", lambda _cpus: next(clock))
+    own = iter((10.0, 15.0))
+    monkeypatch.setattr(cpus.time, "process_time", lambda: next(own))
+
+    records = harness.time_queries(data_dir, lambda _qid: _revenue("123.45"), runs=1, queries=[6])
+    totals = cpus.turn_totals({"queries": records})
+    assert (totals["cpu_s"], totals["other_cpu_s"]) == (5.0, 2.0)
+
+
 def test_normalize_sql_result_matches_golden_float_counts():
     expected = pa.table({"l_shipmode": ["MAIL"], "high_line_count": pa.array([6202.0])})
     hugeint = pa.table({"l_shipmode": ["MAIL"], "high_line_count": pa.array([Decimal(6202)], pa.decimal128(38, 0))})

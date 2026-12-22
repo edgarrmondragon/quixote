@@ -234,6 +234,19 @@ def test_suite_resume_rejects_incompatible_provenance_and_unpinned_monitors_sibl
     )
     assert "skipping completed duckdb-2t.json" in ok_resume.stdout
 
+    # The metadata cache is a configuration of its own, with its own result file.
+    subprocess.run(
+        [*suite_cmd, "--runs", "1", "--queries", "0,1", "--engines", "duckdb-metadata-cache",
+         "--lock", str(tmp_path / "machine.lock")],
+        cwd=REPO_ROOT,
+        check=True,
+    )
+    cached = json.loads((out_dir / "duckdb-metadata-cache-2t.json").read_text())
+    assert (cached["engine"], cached["settings"]["parquet_metadata_cache"]) == ("duckdb-metadata-cache", True)
+    runs = {r["engine"]: r for r in json.loads((out_dir / "suite.json").read_text())["runs"]}
+    assert set(runs) == {"duckdb", "duckdb-metadata-cache"}
+    assert runs["duckdb-metadata-cache"]["shared"] and str(tmp_path / "machine.lock") not in json.dumps(runs)
+
     # Unpinned monitoring expands allowed CPUs to include SMT hardware siblings.
     from benchmarks.tpch import cpus as tpch_cpus
 

@@ -1,0 +1,30 @@
+"""How the suites configure the engines that Quixote is compared with.
+
+Each engine runs with its default settings and with the best settings that its
+documentation offers for repeated queries on Parquet files. Results carry the
+names below. A ratio between Quixote and an engine uses its faster configuration.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Configuration:
+    engine: str  # Runs bench_<engine>.py.
+    label: str
+    flags: tuple[str, ...] = ()
+    why: str = ""
+    link: str = ""
+
+
+CONFIGURATIONS = {
+    "duckdb": Configuration("duckdb", "DuckDB"),
+    "duckdb-metadata-cache": Configuration(
+        "duckdb",
+        "DuckDB (metadata cache)",
+        ("--parquet-metadata-cache",),
+        why="Keeps Parquet footers in memory between queries. Off by default.",
+        link="https://duckdb.org/docs/2.0/configuration/overview.html",
+    ),
+}
