@@ -36,7 +36,10 @@ Supported selected types: flat required/optional signed int32/int64, float64, UT
 including transitions, integer DELTA_BINARY_PACKED, data pages V1/V2,
 uncompressed and ZSTD pages. Delta encoding is supported for INT32/INT64 storage,
 including Date32 and integer-backed decimals. It uses bounded page views and can
-skip unselected values without materializing a decoded page. Block geometry,
+skip unselected values without materializing a decoded page. Values unpack
+eight at a time, with AVX2 where the CPU has it, and a second pass over the
+output adds the deltas. A selective read decodes blocks of 1,024 values and
+takes the selected ones, because a value depends on every delta before it. Block geometry,
 used widths, varints, padded body lengths and value/null counts are validated.
 Signed differences and reconstruction follow the format's modular arithmetic.
 The format limits INT32 deltas to 32 bits. DuckDB 2.0 subtracts them in 64 bits
