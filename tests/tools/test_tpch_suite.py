@@ -1,9 +1,11 @@
 """Behavior of the shared TPC-H runner harness and suite core selection."""
+from contextlib import contextmanager
 from decimal import Decimal
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -61,49 +63,99 @@ def test_time_queries_rejects_wrong_answer_before_timing(tmp_path: Path):
     assert calls == [6]
 
 
-def test_a_runner_holds_the_shared_machine_only_while_queries_run(tmp_path: Path, monkeypatch):
+def _held(lock: Path) -> bool:
     fcntl = pytest.importorskip("fcntl")
+    with lock.open() as other:
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+
+
+@contextmanager
+def _taken(lock: Path):
+    """The lock as a suite hands it to a runner."""
+    fcntl = pytest.importorskip("fcntl")
+    with lock.open("a") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield file
+
+
+def test_a_runner_holds_the_shared_machine_only_while_queries_run(tmp_path: Path):
     lock = tmp_path / "machine.lock"
-    lock.touch()
+    during, after = [], []
+    with _taken(lock) as file:
+        turns = cpus.Turns(file, min_s=0.0, pause_s=0.0)
+        for last in (False, False, True):
+            with turns.query(last=last):
+                during.append(_held(lock))
+            after.append(_held(lock))
+    # After the last query the machine stays ours until the engine has ended.
+    assert (during, after) == ([True] * 3, [False, False, True])
+    assert not _held(lock)
 
-    def held() -> bool:
-        with lock.open() as other:
-            try:
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-            return False
+    with _taken(lock) as file:  # Short queries share one turn, and a failed one does not end it.
+        turns = cpus.Turns(file, min_s=3600.0)
+        with pytest.raises(RuntimeError, match="wrong answer"), turns.query() as turn:
+            raise RuntimeError("wrong answer")
+        assert _held(lock) and turn["wall_s"] >= 0.0
 
-    during, between = [], []
-    turns = cpus.Turns(lock, min_s=0.0, pause_s=0.0)
-    for _ in range(2):
-        with turns.query():
-            during.append(held())
-        between.append(held())
-    assert (during, between) == ([True, True], [False, False])
 
-    # Short queries share one turn, and a failed query gives the machine back.
-    turns = cpus.Turns(lock, min_s=3600.0)
-    with turns.query():
-        pass
-    assert held()
-    with pytest.raises(RuntimeError, match="wrong answer"), turns.query():
-        raise RuntimeError("wrong answer")
-    assert not held()
+def test_a_turn_starts_only_on_a_quiet_machine(tmp_path: Path, monkeypatch):
+    lock = tmp_path / "machine.lock"
+    load, waiting = iter((9.0, 0.6, 0.5)), []
+    monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: next(load))
+    monkeypatch.setattr(cpus.time, "sleep", lambda _s: waiting.append(_held(lock)))
+    with _taken(lock) as file, cpus.Turns(file, limit=0.5).query():
+        assert _held(lock)
+    assert waiting == [False, False]  # Others may run while we wait.
+
+    monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: 9.0)
+    with _taken(lock) as file, pytest.raises(RuntimeError, match="keep 9.0 of the benchmark's CPUs busy"):
+        with cpus.Turns(file, limit=0.5, settle_timeout=5.0).query():
+            pytest.fail("ran on a busy machine")
+    assert not _held(lock)
+
+
+def test_the_lock_covers_an_engine_from_start_to_end(tmp_path: Path):
+    lock = tmp_path / "machine.lock"
+    script = (
+        "import subprocess, sys\n"
+        "from benchmarks.tpch.cpus import Turns\n"
+        f"held = lambda: subprocess.run(['flock', '-n', {str(lock)!r}, 'true']).returncode != 0\n"
+        "turns = Turns.from_environment()\n"
+        "turns.min_s = turns.pause_s = 0.0\n"
+        "seen = [held()]\n"
+        "for last in (False, True):\n"
+        "    with turns.query(last=last): pass\n"
+        "    seen.append(held())\n"
+        "print(seen)\n"
+    )
+    if not shutil.which("flock"):
+        pytest.skip("needs flock")
+    with cpus.shared_machine(lock, None, 5.0) as (env, files):
+        done = subprocess.run([sys.executable, "-c", script], cwd=REPO_ROOT, env={**os.environ, **env}, pass_fds=files,
+                              capture_output=True, text=True, check=True)
+        assert done.stdout.strip() == "[True, False, True]"
+    assert not _held(lock)
 
 
 def test_a_shared_run_counts_only_its_own_turns(tmp_path: Path, monkeypatch):
-    pytest.importorskip("fcntl")
+    lock = tmp_path / "machine.lock"
     data_dir = _dataset(tmp_path, _revenue("123.4500"))
-    monkeypatch.setenv("BENCHMARK_LOCK", str(tmp_path / "machine.lock"))
-    clock = iter((100.0, 107.0))  # CPU seconds used on the machine before and after the query
-    monkeypatch.setattr(cpus, "busy_cpu_seconds", lambda _cpus: next(clock))
-    own = iter((10.0, 15.0))
+    # CPU seconds of the machine and of our process, before and after each of two queries.
+    machine, own = iter((100.0, 107.0, 900.0, 910.0)), iter((10.0, 15.0, 15.0, 24.0))
+    monkeypatch.setattr(cpus, "busy_cpu_seconds", lambda _cpus: next(machine))
     monkeypatch.setattr(cpus.time, "process_time", lambda: next(own))
-
-    records = harness.time_queries(data_dir, lambda _qid: _revenue("123.45"), runs=1, queries=[6])
-    totals = cpus.turn_totals({"queries": records})
-    assert (totals["cpu_s"], totals["other_cpu_s"]) == (5.0, 2.0)
+    with cpus.shared_machine(lock, None, 5.0) as (env, _files):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        records = harness.time_queries(data_dir, lambda _qid: _revenue("123.45"), runs=1, queries=[6, 6])
+    totals = cpus.turn_totals({"engine": "e", "queries": records})
+    assert (totals["cpu_s"], totals["other_cpu_s"]) == (14.0, 3.0)
+    with pytest.raises(ValueError, match="e: not every query took its turn"):
+        cpus.turn_totals({"engine": "e", "queries": [*records, {"query": "Q07"}]})
 
 
 def test_normalize_sql_result_matches_golden_float_counts():
@@ -521,19 +573,21 @@ def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and process groups")
-def test_a_stopped_suite_stops_its_engine(tmp_path: Path):
+@pytest.mark.parametrize("request_to_stop", ["SIGTERM", "SIGHUP"])
+def test_a_stopped_suite_stops_its_engine(tmp_path: Path, request_to_stop: str):
     started = tmp_path / "started"
     os.mkfifo(started)
     engine = f"import os, signal; f = open({str(started)!r}, 'w'); print(os.getpid(), file=f); f.close(); signal.pause()"
     script = (
         "import sys\n"
         "from benchmarks.tpch import suite\n"
-        "suite.stop_with_engine()\n"
+        "from benchmarks.tpch.cpus import stop_children_too\n"
+        "stop_children_too()\n"
         f"suite.run_engine([sys.executable, '-c', {engine!r}], {{}}, None)\n"
     )
     process = subprocess.Popen([sys.executable, "-c", script], cwd=REPO_ROOT)
     pid = int(started.read_text())
-    process.terminate()
+    process.send_signal(getattr(signal, request_to_stop))
     assert process.wait() != 0
     try:
         os.kill(pid, signal.SIGKILL)

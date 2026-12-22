@@ -203,10 +203,9 @@ def run_benchmark(
 
         turns = Turns.from_environment()
         for qid in qids:
-            with turns.query() as turn:
+            with turns.query(last=qid == qids[-1]) as turn:
                 record = measure(qid)
             records.append({**record, "turn": turn} if turn else record)
-        turns.end()
 
     return harness.build_report(
         engine="quixote-sql-vortex" if file_format == "vortex" else "quixote-sql-open" if open_scans else "quixote-sql",

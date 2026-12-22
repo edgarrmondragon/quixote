@@ -40,12 +40,19 @@ from benchmarks.tpch.cpus import (
     children_cpu_seconds,
     monitored_cpus,
     physical_cores,
-    turn_environment,
+    shared_machine,
+    stop_children_too,
     turn_totals,
     wait_until_quiet,
 )
 from benchmarks.tpch.harness import dataset_origin
-from benchmarks.tpch.suite import check_clients, count_reads, host_environment, source_revision, stop_with_engine
+from benchmarks.tpch.suite import (
+    check_clients,
+    count_reads,
+    host_environment,
+    runner_environment,
+    source_revision,
+)
 
 DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
@@ -203,8 +210,8 @@ def select_monitored_cpus(pin: str, pinned: list[int] | None) -> list[int]:
     return monitored_cpus(pinned or []) if pin == "physical" else monitored_cpus([])
 
 
-def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
-    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True)
+def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
+    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds)
     try:
         code = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -303,7 +310,9 @@ def main() -> None:
                         help="Also run each engine once under strace, and record how often a query opens a file "
                              "and reads its footer")
     args = parser.parse_args()
-    stop_with_engine()
+    stop_children_too()
+    if args.lock and args.run_timeout:
+        parser.error("--run-timeout would count the time spent waiting for --lock")
 
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus requires /proc/stat")
@@ -402,16 +411,15 @@ def main() -> None:
             if args.max_background_cpus is not None and not args.lock:
                 wait_until_quiet(mon_cpus, args.max_background_cpus, args.settle_timeout)
 
-            env = {**os.environ, **extra_env}
-            if args.lock:
-                env.update(turn_environment(args.lock, args.max_background_cpus, args.settle_timeout))
+            env = {**runner_environment(), **extra_env}
             env.pop("VIRTUAL_ENV", None)
             busy_before = busy_cpu_seconds(mon_cpus)
             child_before = children_cpu_seconds()
             started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             t0 = time.monotonic()
             print(f"\n==> {engine} {threads}t", flush=True)
-            completed = run_engine(cmd, env, args.run_timeout)
+            with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+                completed = run_engine(cmd, {**env, **turn_env}, args.run_timeout, lock_fd)
             elapsed = time.monotonic() - t0
             busy_after = busy_cpu_seconds(mon_cpus)
             child_after = children_cpu_seconds()

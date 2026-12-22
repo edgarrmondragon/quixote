@@ -48,14 +48,15 @@ uv run --no-sync python benchmarks/tpch/suite.py \
   --max-background-cpus 0.5 --lock build/machine.lock
 ```
 
-The engine then holds the lock only while queries run, and gives it back after
-the first query that ends 20 seconds or more into its turn. Only CPU use during
-the turns counts as noise.
+The suite takes the lock before it starts an engine. The engine gives it back
+after the first query that ends 20 seconds or more into its turn, and takes it
+again for the next one. Only CPU use during the turns counts as noise.
 
 `quixote-sql` registers Parquet paths and reads their footers for every query.
 `quixote-sql-open` registers opened scans, which keep their footers in memory
-like DuckDB's metadata cache does, and declares no primary keys.
-`quixote-sql-open-keys` also declares the keys of the TPC-H specification.
+like DuckDB's metadata cache does. `quixote-sql-open-keys` also declares the
+primary keys of the TPC-H specification, which Quixote then trusts without
+checking them. Published rows declare none.
 
 ## TPC-H and ClickBench files with Parquet V2 encodings
 

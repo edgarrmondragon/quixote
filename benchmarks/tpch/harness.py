@@ -141,10 +141,11 @@ def time_queries(
         raise ValueError("runs must be at least 1")
     records: list[dict] = []
     turns = Turns.from_environment()
-    for qid in queries or sorted(TPCH_SPECS):
+    selected = queries or sorted(TPCH_SPECS)
+    for qid in selected:
         qname = f"Q{qid:02d}"
         golden = pq.read_table(data_dir / "golden" / f"q{qid:02d}.parquet")
-        with turns.query() as turn:
+        with turns.query(last=qid == selected[-1]) as turn:
             warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
             actual = normalize(warm, golden) if normalize else warm
             cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
@@ -164,7 +165,6 @@ def time_queries(
             }
         )
         print(f"{qname}: median={med:9.1f} ms  rows={warm.num_rows}", flush=True)
-    turns.end()
     return records
 
 

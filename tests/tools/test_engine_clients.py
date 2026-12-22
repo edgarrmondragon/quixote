@@ -80,7 +80,7 @@ def test_a_suite_names_the_engines_that_our_scripts_slow_down(tmp_path: Path, mo
     for engine in ("duckdb", "datafusion", "chdb"):
         (tmp_path / f"{engine}-8t.json").write_text(json.dumps(_report(engine, Q01=1000.0)))
 
-    def run(cmd: list[str], env: dict, timeout: float | None) -> bool:
+    def run(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple = ()) -> bool:
         engine, out = (cmd[cmd.index(option) + 1] for option in ("--configuration", "--out"))
         path = suite.REPO_ROOT / out
         path.parent.mkdir(exist_ok=True)

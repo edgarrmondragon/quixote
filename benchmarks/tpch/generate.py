@@ -131,8 +131,9 @@ def generate_dataset(
                 samples_ms: list[float] = []
                 for _ in range(timing_runs):
                     t0 = time.perf_counter()
-                    duckdb_client.fetch(pq_con, sql)
+                    result = duckdb_client.fetch(pq_con, sql)
                     samples_ms.append((time.perf_counter() - t0) * 1000.0)
+                    del result
 
                 golden_lit = _sql_string_literal(golden_file.as_posix())
                 rel = pq_con.sql(f"SELECT * FROM read_parquet({golden_lit})")
@@ -240,8 +241,9 @@ def retime_dataset(
                 samples_ms: list[float] = []
                 for _ in range(timing_runs):
                     t0 = time.perf_counter()
-                    duckdb_client.fetch(pq_con, sql)
+                    result = duckdb_client.fetch(pq_con, sql)
                     samples_ms.append((time.perf_counter() - t0) * 1000.0)
+                    del result
                 entry["duckdb_median_ms"] = round(statistics.median(samples_ms), 3)
                 entry["duckdb_min_ms"] = round(min(samples_ms), 3)
                 entry["duckdb_samples_ms"] = [round(s, 3) for s in samples_ms]

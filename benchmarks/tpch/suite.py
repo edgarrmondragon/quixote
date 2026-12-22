@@ -47,7 +47,8 @@ from benchmarks.tpch.cpus import (
     children_cpu_seconds,
     monitored_cpus,
     physical_cores,
-    turn_environment,
+    shared_machine,
+    stop_children_too,
     turn_totals,
     wait_until_quiet,
     with_siblings,
@@ -55,12 +56,12 @@ from benchmarks.tpch.cpus import (
 
 ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
 # How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
-# as other engines do with a metadata cache. No other engine here can use declared keys.
+# as other engines do with a metadata cache. Only the last SQL one declares primary keys.
 QUIXOTE_ENGINES = {
     "quixote": [],
     "quixote-sql": ["--frontend", "sql"],
-    "quixote-sql-open": ["--frontend", "sql", "--open-scans", "--no-primary-keys"],
-    "quixote-sql-open-keys": ["--frontend", "sql", "--open-scans"],
+    "quixote-sql-open": ["--frontend", "sql", "--open-scans"],
+    "quixote-sql-open-keys": ["--frontend", "sql", "--open-scans", "--declare-primary-keys"],
     "quixote-sql-vortex": ["--frontend", "sql", "--format", "vortex"],
 }
 ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "acero")
@@ -168,8 +169,8 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
         return False
     if engine == "quixote-sql-vortex" and (report.get("frontend"), report.get("file_format")) != ("sql", "vortex"):
         return False
-    if engine.startswith("quixote-sql-open") and (
-        report.get("open_scans"), report.get("primary_keys")) != (True, engine == "quixote-sql-open-keys"):
+    if engine in QUIXOTE_ENGINES and (bool(report.get("open_scans")), bool(report.get("primary_keys"))) != (
+        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine]):
         return False
     if engine in QUIXOTE_ENGINES and summary.get("simd_ok") is not True:
         return False
@@ -234,9 +235,14 @@ def host_environment() -> dict:
     return found
 
 
-def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
+def runner_environment() -> dict[str, str]:
+    """This process's environment, without its virtual environment and what another suite may have left."""
+    return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}
+
+
+def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
     """Run one engine process tree to completion. False means it was stopped at `timeout`."""
-    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True)
+    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds)
     try:
         code = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -250,11 +256,6 @@ def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
     if code:
         raise subprocess.CalledProcessError(code, cmd)
     return True
-
-
-def stop_with_engine() -> None:
-    """Leave through `run_engine` when this process is stopped, so that the engine does not go on alone."""
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
 
 
 def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
@@ -277,13 +278,11 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
             cmd.extend(["--queries", args.queries])
         if pinned:
             cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
-        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-        if args.lock:
-            env.update(turn_environment(args.lock, args.max_background_cpus, args.settle_timeout))
-        else:
+        if not args.lock:
             wait_until_quiet(monitored_cpus(pinned), args.max_background_cpus, args.settle_timeout)
         print(f"== {engine} {threads}t through its own client", flush=True)
-        run_engine(cmd, env, None)
+        with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+            run_engine(cmd, {**runner_environment(), **turn_env}, None, lock_fd)
         raw = out.read_bytes()
         checks[engine] = {**bench_client.compare(json.loads(ours.read_text()), json.loads(raw)),
                           "command": cmd, "script_sha256": digest,
@@ -309,12 +308,11 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
         cmd = [*file_reads.STRACE, "-o", _shown(trace), *cmd]
         if pinned:
             cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
-        env = {**{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}, **extra, "BENCHMARK_COUNT_READS": "1"}
-        if args.lock:
-            env.update(turn_environment(args.lock, args.max_background_cpus, args.settle_timeout))
+        env = {**runner_environment(), **extra, "BENCHMARK_COUNT_READS": "1"}
         print(f"== {engine} {threads}t under strace", flush=True)
         try:
-            run_engine(cmd, env, None)
+            with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+                run_engine(cmd, {**env, **turn_env}, None, lock_fd)
             with trace.open(errors="replace") as lines:
                 counts = file_reads.count(lines, footers)
         finally:
@@ -374,7 +372,9 @@ def main() -> None:
                              "and reads its footer")
     args = parser.parse_args()
     args.queries = None
-    stop_with_engine()
+    stop_children_too()
+    if args.lock and args.run_timeout:
+        parser.error("--run-timeout would count the time spent waiting for --lock")
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus needs /proc/stat to measure other processes, "
                      "and this system has none; run without the limit")
@@ -472,9 +472,11 @@ def main() -> None:
                 "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
                 "background_cpus_before": background,
             }
-            turn_env = turn_environment(args.lock, args.max_background_cpus, args.settle_timeout) if args.lock else {}
             try:
-                if not run_engine(cmd, {**os.environ, **extra_env, **turn_env}, args.run_timeout):
+                with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
+                    completed = run_engine(cmd, {**runner_environment(), **extra_env, **turn_env}, args.run_timeout,
+                                           lock_fd)
+                if not completed:
                     tmp_out.unlink(missing_ok=True)
                     print(f"{engine} {threads}t timed out after {args.run_timeout:g} s", flush=True)
                     timed_out[engine] = threads

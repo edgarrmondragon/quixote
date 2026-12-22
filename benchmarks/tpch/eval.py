@@ -295,7 +295,7 @@ def _execute_sql_query(
     profile: bool = False,
     query_name: str = "",
     open_scans: bool = False,
-    primary_keys: bool = True,
+    primary_keys: bool = False,
 ) -> tuple[pa.Table, QuerySample]:
     with (
         qe.Runtime(
@@ -359,7 +359,7 @@ def run_eval(
     max_spill_bytes: str | int = 0,
     profile: bool = False,
     open_scans: bool = False,
-    primary_keys: bool = True,
+    primary_keys: bool = False,
     build_dir: Path | None = None,
     source_root: Path | None = None,
     skip_hash_check: bool = False,
@@ -368,8 +368,10 @@ def run_eval(
         raise ValueError(f"unknown frontend {frontend!r}; expected 'plans' or 'sql'")
     if file_format not in ("parquet", "vortex") or (file_format == "vortex" and frontend != "sql"):
         raise ValueError("expected Parquet or, for the SQL frontend, Vortex")
-    if (open_scans or not primary_keys) and (frontend != "sql" or file_format != "parquet"):
-        raise ValueError("opened scans and undeclared keys need the SQL frontend on Parquet files")
+    if open_scans and (frontend != "sql" or file_format != "parquet"):
+        raise ValueError("opened scans need the SQL frontend on Parquet files")
+    if primary_keys and frontend != "sql":
+        raise ValueError("declared primary keys need the SQL frontend")
     if mode == "benchmark" and runs < 1:
         raise ValueError(f"runs must be >= 1 in benchmark mode, got {runs}")
     data_dir = data_dir.resolve()
@@ -524,11 +526,10 @@ def run_eval(
 
     turns = Turns.from_environment()
     for qid in selected:
-        with turns.query() as turn:
+        with turns.query(last=qid == selected[-1]) as turn:
             record = evaluate(qid)
         record.turn = turn or None
         records.append(record)
-    turns.end()
 
     simd_report = asdict(audit_build_simd(source_root or REPO_ROOT, build_dir))
     passed = sum(1 for r in records if r.status == "pass")
@@ -612,7 +613,9 @@ def main() -> None:
     parser.add_argument("--format", choices=("parquet", "vortex"), default="parquet")
     parser.add_argument("--open-scans", action="store_true",
                         help="Register opened Parquet scans, whose footers stay in memory, and not paths (SQL only)")
-    parser.add_argument("--no-primary-keys", action="store_true", help="Declare no primary keys (SQL only)")
+    parser.add_argument("--declare-primary-keys", action="store_true",
+                        help="Tell Quixote the primary keys of the TPC-H specification, which the files do not state "
+                             "and Quixote does not check (SQL only)")
     parser.add_argument("--queries", type=str, default="", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--io-threads", type=int, default=2)
@@ -652,7 +655,7 @@ def main() -> None:
         source_root=args.source_root,
         profile=args.profile,
         open_scans=args.open_scans,
-        primary_keys=not args.no_primary_keys,
+        primary_keys=args.declare_primary_keys,
         spill_dir=args.spill_dir,
         max_spill_bytes=int(spill_limit) if spill_limit.isdecimal() else spill_limit,
         skip_hash_check=args.skip_hash_check,
