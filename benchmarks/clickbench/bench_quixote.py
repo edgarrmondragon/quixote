@@ -13,6 +13,7 @@ wall time, CPU time, peak working memory, and spill volume per query.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from pathlib import Path
 import statistics
 import sys
@@ -32,9 +33,9 @@ from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
 from benchmarks.tpch.cpus import Turns
 
 
-def _run_once(
+@contextlib.contextmanager
+def _session(
     hits_path: str | list[Path],
-    sql_text: str,
     *,
     cpu_threads: int,
     io_threads: int,
@@ -42,9 +43,9 @@ def _run_once(
     query_memory_limit: str,
     spill_dir: Path | None,
     max_spill_bytes: str | int,
-    open_scans: bool = False,
-    query_name: str = "",
-) -> tuple[pa.Table, dict]:
+    open_scans: bool,
+):
+    """A runtime and a session with the table."""
     with (
         qe.Runtime(
             cpu_threads=cpu_threads,
@@ -57,15 +58,41 @@ def _run_once(
     ):
         # An opened scan has parsed its footers before the timer starts.
         session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
-        file_reads.mark(query_name)
-        t0 = time.perf_counter()
-        c0 = time.process_time()
-        query = session.sql(sql_text)
-        result = query.collect()
-        table = pa.table(result)
-        cpu_ms = (time.process_time() - c0) * 1000.0
-        wall_ms = (time.perf_counter() - t0) * 1000.0
-        file_reads.mark()
+        yield runtime, session
+
+
+def _run_once(
+    hits_path: str | list[Path],
+    sql_text: str,
+    *,
+    cpu_threads: int,
+    io_threads: int,
+    memory_limit: str,
+    query_memory_limit: str,
+    spill_dir: Path | None,
+    max_spill_bytes: str | int,
+    open_scans: bool = False,
+    query_name: str = "",
+    opened: tuple[qe.Runtime, qe.Session] | None = None,
+    profile: bool = False,
+) -> tuple[pa.Table, dict]:
+    """Run a query in the caller's `opened` session, or in one of its own.
+
+    The peaks are those of this query with `profile`, else those of the runtime since it began.
+    """
+    with contextlib.nullcontext(opened) if opened else _session(
+        hits_path, cpu_threads=cpu_threads, io_threads=io_threads, memory_limit=memory_limit,
+        query_memory_limit=query_memory_limit, spill_dir=spill_dir, max_spill_bytes=max_spill_bytes, open_scans=open_scans,
+    ) as (runtime, session):
+        with file_reads.marks(query_name):
+            t0 = time.perf_counter()
+            c0 = time.process_time()
+            query = session.sql(sql_text)
+            result = query.collect(profile=profile)
+            table = pa.table(result)
+            cpu_ms = (time.process_time() - c0) * 1000.0
+            wall_ms = (time.perf_counter() - t0) * 1000.0
+        query_profile = result.profile
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:
@@ -75,14 +102,9 @@ def _run_once(
                 f"memory accounting leak after collect: active_reserved={stats['active_reserved_bytes']} "
                 f"working_live={stats['working_live_bytes']}"
             )
-    return table, {
-        "wall_ms": wall_ms,
-        "cpu_ms": cpu_ms,
-        "peak_working_bytes": stats["peak_working_bytes"],
-        "peak_reserved_bytes": stats["peak_reserved_bytes"],
-        "peak_spilled_bytes": stats["peak_spilled_bytes"],
-        "total_spilled_bytes": stats["total_spilled_bytes"],
-    }
+    names = ("peak_working_bytes", "peak_spilled_bytes", "total_spilled_bytes")
+    return table, {"wall_ms": wall_ms, "cpu_ms": cpu_ms,
+                   **{n: getattr(query_profile, n) if query_profile else stats[n] for n in names}}
 
 
 def run_benchmark(
@@ -100,9 +122,12 @@ def run_benchmark(
     spill_dir: Path | None = None,
     allow_failures: bool = False,
     open_scans: bool = False,
+    one_runtime: bool = False,
 ) -> dict:
     if runs < 1:
         raise ValueError(f"runs must be >= 1, got {runs}")
+    if one_runtime and not warmup:
+        raise ValueError("one runtime for all queries needs the untimed first run")
 
     data_dir = data_dir.resolve()
     manifest = harness.load_manifest(data_dir)
@@ -139,6 +164,8 @@ def run_benchmark(
                     max_spill_bytes=max_spill_bytes,
                     open_scans=open_scans,
                     query_name=qname,
+                    opened=opened,
+                    profile=one_runtime,
                 )
                 harness.verify_query(
                     data_dir,
@@ -166,13 +193,16 @@ def run_benchmark(
                         max_spill_bytes=max_spill_bytes,
                         open_scans=open_scans,
                         query_name=qname,
+                        opened=opened,
                     )
                     samples.append(s)
+                # The peaks of a runtime cover all its queries, so the untimed run brings a profile for its own.
+                memory = [first_sample] if one_runtime else samples
                 wall_list = [s["wall_ms"] for s in samples]
                 med = round(statistics.median(wall_list), 3)
-                peak_w = max(s["peak_working_bytes"] for s in samples)
-                peak_sp = max(s["peak_spilled_bytes"] for s in samples)
-                tot_sp = max(s["total_spilled_bytes"] for s in samples)
+                peak_w = max(s["peak_working_bytes"] for s in memory)
+                peak_sp = max(s["peak_spilled_bytes"] for s in memory)
+                tot_sp = max(s["total_spilled_bytes"] for s in memory)
                 spill_note = f"  spill={tot_sp / 1024**2:.1f} MiB" if tot_sp else ""
                 print(
                     f"{qname}: median={med:9.1f} ms  peak={peak_w / 1024**2:7.1f} MiB"
@@ -202,10 +232,13 @@ def run_benchmark(
                 }
 
         turns = Turns.from_environment()
-        for qid in qids:
-            with turns.query(last=qid == qids[-1]) as turn:
-                record = measure(qid)
-            records.append({**record, "turn": turn} if turn else record)
+        with _session(hits, cpu_threads=threads, io_threads=io_threads, memory_limit=memory_limit,
+                      query_memory_limit=query_memory_limit, spill_dir=active_spill, max_spill_bytes=max_spill_bytes,
+                      open_scans=open_scans) if one_runtime else contextlib.nullcontext() as opened:
+            for qid in qids:
+                with turns.query(last=qid == qids[-1]) as turn:
+                    record = measure(qid)
+                records.append({**record, "turn": turn} if turn else record)
 
     return harness.build_report(
         engine="quixote-sql-vortex" if file_format == "vortex" else "quixote-sql-open" if open_scans else "quixote-sql",
@@ -221,6 +254,7 @@ def run_benchmark(
             "max_spill_bytes": max_spill_bytes,
             "warmup": warmup,
             "open_scans": open_scans,
+            "one_runtime": one_runtime,
         },
     )
 
@@ -231,6 +265,8 @@ def main() -> None:
     parser.add_argument("--format", choices=("parquet", "vortex"), default="parquet")
     parser.add_argument("--open-scans", action="store_true",
                         help="Register an opened scan, whose footers stay in memory, and not the paths")
+    parser.add_argument("--one-runtime", action="store_true",
+                        help="Keep one runtime and one session with its table for all queries, as a program would")
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--io-threads", type=int, default=4)
     parser.add_argument("--runs", type=int, default=3)
@@ -264,6 +300,7 @@ def main() -> None:
         spill_dir=args.spill_dir,
         allow_failures=args.allow_failures,
         open_scans=args.open_scans,
+        one_runtime=args.one_runtime,
     )
     harness.write_report(report, args.out)
     summary = report["summary"]

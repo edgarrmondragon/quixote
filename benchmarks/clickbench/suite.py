@@ -4,7 +4,7 @@ Usage:
   uv run --no-sync python benchmarks/clickbench/suite.py \\
     --data-dir build/clickbench-data/partitioned \\
     --out-dir build/clickbench-results/partitioned \\
-    --engines quixote-sql,duckdb,datafusion,chdb \\
+    --engines quixote-sql-open,duckdb-metadata-cache,datafusion-pushdown,chdb \\
     --threads 64,32,16,8 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
@@ -34,7 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 from benchmarks import prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS
-from benchmarks.engines import CONFIGURATIONS
+from benchmarks.engines import CONFIGURATIONS, ran_as_configured
 from benchmarks.tpch.cpus import (
     busy_cpu_seconds,
     children_cpu_seconds,
@@ -54,7 +54,7 @@ from benchmarks.tpch.suite import (
     source_revision,
 )
 
-DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
+DEFAULT_ENGINES = ("quixote-sql-open", "duckdb-metadata-cache", "datafusion-pushdown", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS)
 NAMES = {
@@ -86,6 +86,7 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
             "--memory-limit", args.memory_limit,
             "--query-memory-limit", args.query_memory_limit,
             "--max-spill-bytes", args.max_spill_bytes,
+            "--one-runtime",
         ]
         if engine == "quixote-sql-vortex":
             cmd.extend(["--format", "vortex"])
@@ -189,7 +190,7 @@ def is_complete_report(
             return False
         if {"warmup": True, **actual_settings} != {"warmup": True, **expected_settings}:
             return False
-    if not allow_failures and summary.get("failed") != 0:
+    if not ran_as_configured(engine, report) or (not allow_failures and summary.get("failed") != 0):
         return False
     digest = hashlib.sha256(raw).hexdigest()
     recorded = next(
@@ -377,6 +378,7 @@ def main() -> None:
         "query_memory_limit": args.query_memory_limit,
         "max_spill_bytes": args.max_spill_bytes,
         "warmup": True,
+        "one_runtime": True,
     }
 
     for engine in engines:

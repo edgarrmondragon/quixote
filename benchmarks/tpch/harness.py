@@ -73,10 +73,18 @@ def load_manifest(data_dir: Path) -> dict:
 
 
 def dataset_origin(data_dir: Path) -> dict:
-    """What ties results on files rewritten by prepare_parquet.py to results on the files they came from."""
+    """Which table files a dataset has, and which dataset prepare_parquet.py made them from.
+
+    Two machines can hold the same table files with other reference answers, because
+    an answer written twice is not the same file. So this hash covers the tables only.
+    """
     raw = (data_dir / "manifest.json").read_bytes()
-    rewrite = json.loads(raw).get("rewrite")
+    manifest = json.loads(raw)
+    rewrite, tables = manifest.get("rewrite"), manifest.get("tables") or {}
+    files = tables["hits"]["files"] if "hits" in tables else tables.values()
+    names = sorted((f["file"], f["sha256"]) for f in files)
     return {
+        "files_sha256": hashlib.sha256(json.dumps(names).encode()).hexdigest(),
         "manifest_sha256": hashlib.sha256(raw).hexdigest(),
         "rewrite": {k: rewrite[k] for k in ("source_manifest_sha256", "writer", "parquet_version")} if rewrite else None,
     }
@@ -112,11 +120,10 @@ def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> li
     """Milliseconds until each result is complete. Freeing the result is not timed."""
     samples_ms: list[float] = []
     for _ in range(runs):
-        file_reads.mark(query)
-        t0 = time.perf_counter()
-        result = execute()
-        samples_ms.append((time.perf_counter() - t0) * 1000.0)
-        file_reads.mark()
+        with file_reads.marks(query):
+            t0 = time.perf_counter()
+            result = execute()
+            samples_ms.append((time.perf_counter() - t0) * 1000.0)
         del result
     return samples_ms
 

@@ -5,28 +5,33 @@
 `tpch/suite.py` and `clickbench/suite.py` run every engine on the same files,
 threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` lists the configurations of the other engines, with
-the settings, what each keeps in memory between queries and a link to its
-documentation. DuckDB and DataFusion run with their defaults and tuned. Published
-comparisons use DuckDB with its metadata cache. A chart shows one configuration
-of an engine, names its settings, and refuses input that mixes them.
+their settings, what each keeps in memory between queries and a link to its
+documentation. Unless `--engines` says otherwise, the suites run one of them per
+engine. A chart shows one configuration of an engine and names its settings. If a
+directory holds more, choose with `--exclude-engine`.
 
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,
 at the highest thread count. It records both times in `suite.json` and fails if
 our script is more than 5% slower in total, or 30% for a query of 100 ms or
-more. DuckDB's client comes from PyPI. DataFusion's has to be built once:
+more. DuckDB's client comes from PyPI. DataFusion's has to be built once. The Python
+package `datafusion` 55.0.0 contains DataFusion 55.2.0, and the suite refuses to compare
+different versions:
 
 ```sh
-cargo install datafusion-cli --version 55.0.0 --locked --root build/clients
+cargo install datafusion-cli --version 55.2.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
 
 With `--count-reads` a suite also runs each engine once under `strace`, untimed,
-and records how often one query opens a file and reads its footer.
+and records how often one query opens a file and reads its footer. That works for
+DuckDB, DataFusion and Quixote. Polars and chDB map files into memory, and
+`clickhouse-local` runs all executions of a query in one process.
 
 Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
-client. chDB is the same engine in a Python library, but a slower build, so its
-times do not stand for ClickHouse. The suites expect the client at
+client. chDB puts the same engine into a Python library. Its 4.5.1 release has an
+earlier build, and the two differ more than we expected: 52 s and 31 s on TPC-H
+SF 100 at 64 threads. So we measure both. The suites expect the client at
 `build/clients/clickhouse`:
 
 ```sh
@@ -37,6 +42,11 @@ curl -fL $release/clickhouse-common-static-26.11.1.2942-amd64.tgz.sha512 | sha51
 tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
   clickhouse-common-static-26.11.1.2942/usr/bin/clickhouse
 ```
+
+Temporary files of all engines go to `build/tmp`, because `/tmp` is in memory on many
+systems. Set `TMPDIR` for another place. `suite.json` records the directory and its
+file system. When you start a runner without a suite, set
+it too if a query may not fit in memory.
 
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
 same lock file to every benchmark on it:
@@ -54,9 +64,14 @@ again for the next one. Only CPU use during the turns counts as noise.
 
 `quixote-sql` registers Parquet paths and reads their footers for every query.
 `quixote-sql-open` registers opened scans, which keep their footers in memory
-like DuckDB's metadata cache does. `quixote-sql-open-keys` also declares the
+like DuckDB's metadata cache does. It also opens the files before the timer starts;
+the other engines open them for each query, which takes them very little time. `quixote-sql-open-keys` also declares the
 primary keys of the TPC-H specification, which Quixote then trusts without
 checking them. Published rows declare none.
+
+A suite keeps one runtime and one session with its tables for all queries of Quixote,
+as our DuckDB script keeps one connection (`--one-runtime` in the runners). The peak
+memory of a query then comes from a profile of its first, untimed run.
 
 ## TPC-H and ClickBench files with Parquet V2 encodings
 

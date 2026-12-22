@@ -5,12 +5,14 @@ suites run each engine once under `strace` for this (`--count-reads`), apart fro
 the timed runs. The runners mark the start and the end of every timed run with a
 system call that does nothing.
 
-Engines that map files into memory, such as Polars, show their opens only.
+An engine that maps files into memory does not show its reads this way, so the suites
+leave out Polars and chDB.
 """
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -20,10 +22,17 @@ STRACE = ["strace", "-f", "-qq", "--seccomp-bpf", "-e", "signal=none",
           "-e", "trace=openat,close,lseek,read,pread64,preadv,preadv2,access,faccessat,faccessat2,newfstatat,statx,stat"]
 
 
-def mark(query: str = "end") -> None:
-    """Tell a trace that a timed run of `query` starts now, or that it has ended."""
-    if "BENCHMARK_COUNT_READS" in os.environ:
+@contextmanager
+def marks(query: str) -> Iterator[None]:
+    """Tell a trace where a timed run of `query` starts and ends, also if it fails."""
+    tracing = "BENCHMARK_COUNT_READS" in os.environ
+    if tracing:
         os.path.exists(MARK + query)
+    try:
+        yield
+    finally:
+        if tracing:
+            os.path.exists(MARK + "end")
 
 
 def footer_starts(files: Iterable[Path]) -> dict[str, int]:

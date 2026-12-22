@@ -144,9 +144,10 @@ def time_queries(
     selected = queries if queries is not None else sorted(CLICKBENCH_SPECS)
     for qid in selected:
         qname = f"Q{qid:02d}"
-        turn: dict = {}
-        try:
-            with turns.query(last=qid == selected[-1]) as turn:
+        failure = ""
+        # A machine that is never quiet ends the run. Only a query's own failure may be recorded.
+        with turns.query(last=qid == selected[-1]) as turn:
+            try:
                 warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
                 verify_query(
                     data_dir,
@@ -158,6 +159,11 @@ def time_queries(
                     abs_tol=abs_tol,
                 )
                 samples_ms = samples_ms or time_runs(lambda: execute(qid), runs, qname)
+            except Exception as exc:
+                if require_all:
+                    raise
+                failure = f"{type(exc).__name__}: {exc}"
+        if not failure:
             med = round(statistics.median(samples_ms), 3)
             records.append(
                 {
@@ -171,18 +177,16 @@ def time_queries(
                 }
             )
             print(f"{qname}: median={med:9.1f} ms  rows={warm.num_rows}", flush=True)
-        except Exception as exc:
-            if require_all:
-                raise
+        else:
             records.append(
                 {
                     "query": qname,
                     "status": "fail",
-                    "error": f"{type(exc).__name__}: {exc}",
+                    "error": failure,
                     **({"turn": turn} if turn else {}),
                 }
             )
-            print(f"{qname}: FAIL ({type(exc).__name__}: {exc})", flush=True)
+            print(f"{qname}: FAIL ({failure})", flush=True)
     return records
 
 

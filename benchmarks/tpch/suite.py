@@ -3,7 +3,7 @@
 Usage:
   uv run --no-sync python benchmarks/tpch/suite.py \\
     --data-dir build/tpch-data/sf100 --out-dir build/tpch-results/sf100 \\
-    --engines quixote,duckdb,acero,datafusion --threads 64,32,16,8,4,2,1 --runs 3
+    --engines quixote,duckdb-metadata-cache,acero,datafusion-metadata-cache --threads 64,32,16,8,4,2,1 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
 results to `<engine>-<threads>t.json`. On Linux with
@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import shutil
 import signal
@@ -38,7 +39,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks import bench_client, file_reads, prepare_vortex
-from benchmarks.engines import CONFIGURATIONS
+from benchmarks.engines import CONFIGURATIONS, ran_as_configured
 from benchmarks.tpch import harness
 from benchmarks.tpch.cpus import (
     allowed_cpus,
@@ -54,7 +55,7 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-metadata-cache")
 # How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
 # as other engines do with a metadata cache. Only the last SQL one declares primary keys.
 QUIXOTE_ENGINES = {
@@ -80,7 +81,7 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
     if engine in QUIXOTE_ENGINES:
         cmd = [
             "uv", "run", "--no-sync", "python", "benchmarks/tpch/eval.py",
-            "--data-dir", data, "--mode", "benchmark", "--require-all",
+            "--data-dir", data, "--mode", "benchmark", "--require-all", "--one-runtime",
             "--threads", str(threads), "--io-threads", str(args.io_threads), "--runs", str(args.runs),
             "--memory-limit", args.memory_limit, "--query-memory-limit", args.query_memory_limit,
             "--build-dir", _shown(args.build_dir), "--json-out", _shown(out),
@@ -119,6 +120,7 @@ def normalize_quixote(out: Path, args: argparse.Namespace, cpus: int | None, *, 
             "query_memory_limit": args.query_memory_limit,
             "open_scans": report.get("open_scans"),
             "primary_keys": report.get("primary_keys"),
+            "one_runtime": report.get("one_runtime"),
         },
     )
     out.write_text(json.dumps(report, indent=2) + "\n")
@@ -167,10 +169,14 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
         or not report.get("version")
     ):
         return False
-    if engine == "quixote-sql-vortex" and (report.get("frontend"), report.get("file_format")) != ("sql", "vortex"):
+    if engine in QUIXOTE_ENGINES and (
+        report.get("frontend"), report.get("file_format"), report.get("open_scans"), report.get("primary_keys")
+    ) != (
+        "plans" if engine == "quixote" else "sql", "vortex" if engine.endswith("-vortex") else "parquet",
+        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine],
+    ):
         return False
-    if engine in QUIXOTE_ENGINES and (bool(report.get("open_scans")), bool(report.get("primary_keys"))) != (
-        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine]):
+    if not ran_as_configured(engine, report):
         return False
     if engine in QUIXOTE_ENGINES and summary.get("simd_ok") is not True:
         return False
@@ -218,8 +224,21 @@ def validate_resume_manifest(existing: dict, expected: dict) -> None:
         )
 
 
+def file_system(path: Path, mounts: str | None = None) -> str | None:
+    """The type of the file system that holds `path`, such as ext4, apfs or tmpfs."""
+    if mounts is None:
+        linux = Path("/proc/self/mounts")
+        mounts = linux.read_text() if linux.exists() else subprocess.run(["mount"], capture_output=True, text=True).stdout
+    path, found = path.resolve(), {}
+    for line in mounts.splitlines():
+        if match := re.match(r"\S+ on (.+) \((\w+)[,)]", line) or re.match(r"\S+ (/\S*) (\S+) ", line):
+            found[Path(match[1])] = match[2]
+    # Several file systems can be mounted at one place. The last one hides the others.
+    return next((found[p] for p in (path, *path.parents) if p in found), None)
+
+
 def host_environment() -> dict:
-    """Kernel settings that change benchmark results, where the host exposes them."""
+    """What changes benchmark results on this host: kernel settings, and where engines write temporary files."""
     files = {
         "cpu_governor": "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
         "cpu_boost": "/sys/devices/system/cpu/cpufreq/boost",
@@ -232,12 +251,23 @@ def host_environment() -> dict:
             found[name] = Path(path).read_text().strip()
         except OSError:
             continue
+    temporary = Path(runner_environment()["TMPDIR"])
+    found["temporary_directory"] = _shown(temporary).replace(str(Path.home()), "~", 1)
+    found["temporary_file_system"] = file_system(temporary)
     return found
 
 
 def runner_environment() -> dict[str, str]:
-    """This process's environment, without its virtual environment and what another suite may have left."""
-    return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}
+    """This process's environment, without its virtual environment and what another suite may have left.
+
+    An engine that runs out of memory writes temporary files. On many systems /tmp is itself in
+    memory, so those files go into the build directory, unless the caller chose a place.
+    """
+    scratch = REPO_ROOT / "build" / "tmp"
+    if "TMPDIR" not in os.environ:
+        scratch.mkdir(parents=True, exist_ok=True)
+    return {"TMPDIR": str(scratch),
+            **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}}
 
 
 def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
@@ -266,6 +296,9 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         if engine not in CONFIGURATIONS or CONFIGURATIONS[engine].engine not in bench_client.CLIENTS:
             continue
         ours = args.out_dir / f"{engine}-{threads}t.json"
+        if not ours.exists():
+            print(f"{engine} has no result at {threads} threads, so its client has nothing to be compared with", flush=True)
+            continue
         digest = hashlib.sha256(ours.read_bytes()).hexdigest()
         if checks.get(engine, {}).get("script_sha256") == digest:
             continue
@@ -292,14 +325,18 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
     return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
 
 
+# These map files into memory, which a trace of reads does not show. ClickHouse's own client is
+# left out too: it runs all executions of a query in one process, which sets no marks.
+UNTRACED_ENGINES = ("polars", "chdb", "clickhouse-local", "quixote-vortex", "quixote-sql-vortex")
+
+
 def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int], manifest: dict,
                 save: Callable[[], None], command: Callable[..., tuple[list[str], dict]]) -> None:
     """Run each engine once more under strace, and record how often it opens files and reads footers."""
     recorded = manifest.setdefault("file_reads", {})
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
-        # ClickHouse's own client runs all of a query's executions in one process, which has no marks.
-        if engine in recorded or engine.endswith("-vortex") or engine == "clickhouse-local":
+        if recorded.get(engine, {}).get("threads") == threads or engine.startswith(UNTRACED_ENGINES):
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)
@@ -315,6 +352,8 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
                 run_engine(cmd, {**env, **turn_env}, None, lock_fd)
             with trace.open(errors="replace") as lines:
                 counts = file_reads.count(lines, footers)
+            if set(counts) != {q["query"] for q in json.loads(report.read_text())["queries"]}:
+                raise RuntimeError(f"{engine}: the trace does not show the start of every timed query")
         finally:
             trace.unlink(missing_ok=True)
             report.unlink(missing_ok=True)

@@ -31,6 +31,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from benchmarks import clients
 from benchmarks.engines import CONFIGURATIONS
+from benchmarks.tpch.cpus import stop_children_too
 
 # A total may be this much slower through our script than through the client, and a
 # query of 100 ms or more this much. For DuckDB and DataFusion we measured at most
@@ -41,15 +42,24 @@ CLIENTS = {"duckdb": clients.DuckDB, "datafusion": clients.DataFusion}
 
 def compare(ours: dict, client: dict) -> dict:
     """What a suite records about one engine: both totals, and which queries our script slows down."""
+    # A Python package can contain a later version of the engine than its own number says.
+    library = ours.get("settings", {}).get("library", ours["version"])
+    if library != client["version"]:
+        raise ValueError(f"{ours['engine']}: our script runs version {library}, but the client is {client['version']}")
+    if any(q["status"] != "pass" for report in (ours, client) for q in report["queries"]):
+        raise ValueError(f"{ours['engine']}: a query failed, so there is nothing to compare")
     theirs = {q["query"]: q["median_ms"] for q in client["queries"]}
     mine = {q["query"]: q["median_ms"] for q in ours["queries"]}
     if set(mine) != set(theirs):
         raise ValueError(f"{ours['engine']}: the script and the client ran different queries")
+    if not sum(theirs.values()):
+        raise ValueError(f"{ours['engine']}: the client measured no time at all; use more data")
     slower = sum(mine.values()) / sum(theirs.values()) - 1.0
     queries = sorted(q for q, ms in theirs.items() if ms >= SHORTEST_MS and mine[q] / ms - 1.0 > QUERY_MARGIN)
     return {
         "engine": ours["engine"],
         "threads": ours["threads"],
+        "version": ours["version"],
         "client_version": client["version"],
         "script_ms": round(sum(mine.values()), 1),
         "client_ms": round(sum(theirs.values()), 1),
@@ -82,6 +92,7 @@ def main() -> None:
     parser.add_argument("--client", type=Path, help="Path to the client")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    stop_children_too()
 
     harness = importlib.import_module(f"benchmarks.{args.benchmark}.harness")
     configuration = CONFIGURATIONS[args.configuration]
