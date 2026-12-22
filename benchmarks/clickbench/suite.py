@@ -86,6 +86,7 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
             "--memory-limit", args.memory_limit,
             "--query-memory-limit", args.query_memory_limit,
             "--max-spill-bytes", args.max_spill_bytes,
+            "--one-runtime",
         ]
         if engine == "quixote-sql-vortex":
             cmd.extend(["--format", "vortex"])
@@ -377,6 +378,7 @@ def main() -> None:
         "query_memory_limit": args.query_memory_limit,
         "max_spill_bytes": args.max_spill_bytes,
         "warmup": True,
+        "one_runtime": True,
     }
 
     for engine in engines:

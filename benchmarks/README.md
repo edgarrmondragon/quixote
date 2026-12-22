@@ -44,7 +44,8 @@ tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
 ```
 
 Temporary files of all engines go to `build/tmp`, because `/tmp` is in memory on many
-systems. Set `TMPDIR` for another place. When you start a runner without a suite, set
+systems. Set `TMPDIR` for another place. `suite.json` records the directory and its
+file system. When you start a runner without a suite, set
 it too if a query may not fit in memory.
 
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
@@ -67,6 +68,10 @@ like DuckDB's metadata cache does. It also opens the files before the timer star
 the other engines open them for each query, which takes them very little time. `quixote-sql-open-keys` also declares the
 primary keys of the TPC-H specification, which Quixote then trusts without
 checking them. Published rows declare none.
+
+A suite keeps one runtime and one session with its tables for all queries of Quixote,
+as our DuckDB script keeps one connection (`--one-runtime` in the runners). The peak
+memory of a query then comes from a profile of its first, untimed run.
 
 ## Publishing results
 
