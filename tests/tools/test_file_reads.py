@@ -110,13 +110,17 @@ def test_a_trace_without_the_expected_marks_is_an_error(tmp_path: Path, monkeypa
     manifest: dict = {}
     queries = ["Q01", "Q02"]
     for threads in (4, 8, 64):
-        (tmp_path / f"duckdb-{threads}t.json").touch()
+        (tmp_path / f"duckdb-{threads}t.json").write_text(f"result at {threads} threads")
     # Polars and chDB map files into memory, so a trace of reads would show zero. DataFusion ran into the
     # time limit and has no result, so nothing bounds how long it would run here.
     for threads in (8, 8, 64):
         suite.count_reads(["duckdb", "polars", "chdb", "datafusion"], threads, args, [], manifest, lambda: None, command)
         assert manifest["file_reads"]["duckdb"]["threads"] == threads and set(manifest["file_reads"]) == {"duckdb"}
     assert seen == ["duckdb", "duckdb"]
+    # A new measurement may have other settings, so its reads are counted again.
+    (tmp_path / "duckdb-64t.json").write_text("another result at 64 threads")
+    suite.count_reads(["duckdb"], 64, args, [], manifest, lambda: None, command)
+    assert seen == ["duckdb"] * 3
     queries.append("Q03")
     with pytest.raises(RuntimeError, match="does not show the start of every timed query"):
         suite.count_reads(["duckdb"], 4, args, [], manifest, lambda: None, command)

@@ -43,15 +43,18 @@ from benchmarks.tpch.cpus import (
     turn_totals,
     wait_until_quiet,
 )
-from benchmarks.tpch.harness import dataset_origin
+from benchmarks.tpch.harness import dataset_origin, io_threads
 from benchmarks.tpch.suite import (
     check_clients,
     count_reads,
     exit_with,
+    forget_outdated,
     host_environment,
     run_engine,
     runner_environment,
+    set_aside,
     source_revision,
+    write_manifest,
 )
 
 DEFAULT_ENGINES = ("quixote-sql-open", "duckdb-metadata-cache", "datafusion-pushdown", "chdb")
@@ -145,7 +148,10 @@ PROVENANCE_KEYS = (
 
 def incompatible_provenance(existing: dict, expected: dict) -> list[str]:
     """Return provenance keys whose values differ between an existing suite and a new run."""
-    return [k for k in PROVENANCE_KEYS if existing.get(k) != expected.get(k)]
+    different = [k for k in PROVENANCE_KEYS if existing.get(k) != expected.get(k)]
+    if (existing.get("host") or {}).get("cpu_model") != expected["host"]["cpu_model"]:
+        different.append("host.cpu_model")
+    return different
 
 
 def is_complete_report(
@@ -273,10 +279,10 @@ def main() -> None:
     parser.add_argument("--threads", default="8", help="Comma-separated thread counts")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--queries", help="Optional subset of queries, e.g. 0-42")
-    parser.add_argument("--io-threads", type=int, default=8)
-    parser.add_argument("--memory-limit", default="64GiB")
-    parser.add_argument("--query-memory-limit", default="16GiB")
-    parser.add_argument("--max-spill-bytes", default="64GiB")
+    parser.add_argument("--io-threads", type=io_threads, default="default", help="Quixote I/O threads")
+    parser.add_argument("--memory-limit", default="default", help="Quixote runtime memory limit, such as '64 GiB'")
+    parser.add_argument("--query-memory-limit", default="default", help="Quixote per-query budget")
+    parser.add_argument("--max-spill-bytes", default="none", help="Quixote's limit for temporary files, such as '64 GiB'")
     parser.add_argument("--allow-failures", action="store_true")
     has_numactl = sys.platform == "linux" and shutil.which("numactl") is not None
     parser.add_argument("--pin", choices=("physical", "none"), default="physical" if has_numactl else "none")
@@ -332,6 +338,7 @@ def main() -> None:
         "memory_limit": args.memory_limit,
         "query_memory_limit": args.query_memory_limit,
         "max_spill_bytes": args.max_spill_bytes,
+        "host": harness.host_info(),
     }
     if "quixote-sql-vortex" in engines:
         expected_config["vortex_sha256"] = prepare_vortex.verify(args.data_dir, check_parquet=True)
@@ -346,14 +353,10 @@ def main() -> None:
             )
         manifest = existing
     else:
-        manifest = {"runs": [], **expected_config, "host": harness.host_info()}
+        manifest = {"runs": [], **expected_config}
 
     def save_manifest() -> None:
-        tmp = manifest_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(manifest, indent=2) + "\n")
-        tmp.replace(manifest_path)
-
-    save_manifest()
+        write_manifest(manifest_path, manifest)
 
     quixote_settings = {
         "io_threads": args.io_threads,
@@ -364,27 +367,36 @@ def main() -> None:
         "one_runtime": True,
     }
 
+    def measured(engine: str, threads: int, runs: list[dict] | None = None) -> bool:
+        """Whether the directory has a complete result of the setup that this call measures."""
+        return is_complete_report(
+            args.out_dir / f"{engine}-{threads}t.json",
+            engine,
+            threads,
+            expected_queries=expected_queries,
+            expected_runs=args.runs,
+            expected_dataset=data_manifest["dataset"],
+            expected_rows=data_manifest["rows"],
+            expected_settings=({**quixote_settings, "open_scans": engine == "quixote-sql-open"}
+                               if engine in QUIXOTE_ENGINES else None),
+            manifest_runs=manifest["runs"] if runs is None else runs,
+            allow_failures=args.allow_failures,
+        )
+
+    forget_outdated(args.out_dir, manifest, measured)
+    save_manifest()
+
     failed: list[str] = []
     for engine in engines:
         for threads in thread_counts:
             out = args.out_dir / f"{engine}-{threads}t.json"
-            if is_complete_report(
-                out,
-                engine,
-                threads,
-                expected_queries=expected_queries,
-                expected_runs=args.runs,
-                expected_dataset=data_manifest["dataset"],
-                expected_rows=data_manifest["rows"],
-                expected_settings=({**quixote_settings, "open_scans": engine == "quixote-sql-open"}
-                                   if engine in QUIXOTE_ENGINES else None),
-                manifest_runs=manifest.get("runs") or [],
-                allow_failures=args.allow_failures,
-            ):
+            if out.exists():
                 print(f"skipping completed {out.name}", flush=True)
                 continue
 
-            cmd, extra_env = engine_command(engine, args, threads, out)
+            tmp_out = out.with_name(f"{out.stem}.tmp{out.suffix}")
+            tmp_out.unlink(missing_ok=True)
+            cmd, extra_env = engine_command(engine, args, threads, tmp_out)
             if args.pin == "physical":
                 pinned = cores[:threads]
                 cpu_arg = ",".join(str(c) for c in pinned)
@@ -423,8 +435,6 @@ def main() -> None:
             entry = {
                 "engine": engine,
                 "threads": threads,
-                "status": "ok" if completed else "failed" if error else "timeout",
-                **({"error": error} if error else {}),
                 "started_utc": started_utc,
                 "elapsed_s": round(elapsed, 2),
                 "other_busy_cpus": other_cpu,
@@ -434,13 +444,22 @@ def main() -> None:
             }
             if completed and args.lock:
                 # Between turns the machine belonged to others, so only the turns count.
-                turns = turn_totals(json.loads(out.read_text()))
+                turns = turn_totals(json.loads(tmp_out.read_text()))
                 entry.update(shared=True, elapsed_s=turns["wall_s"], total_elapsed_s=round(elapsed, 2))
                 if "other_cpu_s" in turns:
                     entry["other_busy_cpus"] = round(turns["other_cpu_s"] / max(turns["wall_s"], 1e-3), 4)
-            if completed and out.exists():
-                entry["result"] = out.name
-                entry["sha256"] = hashlib.sha256(out.read_bytes()).hexdigest()
+            if completed:
+                tmp_out.replace(out)
+                result = {"status": "ok", "result": out.name, "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+                if measured(engine, threads, [{**entry, **result}]):
+                    entry.update(result)
+                else:
+                    error = "the report is incomplete or of another setup"
+                    set_aside(out)
+            if "status" not in entry:
+                entry.update({"status": "failed", "error": error} if error else {"status": "timeout"})
+                if tmp_out.exists():
+                    tmp_out.replace(out.with_name(f"{out.stem}.failed{out.suffix}"))
             manifest["runs"] = [
                 r for r in manifest["runs"] if (r["engine"], r["threads"]) != (engine, threads)
             ] + [entry]

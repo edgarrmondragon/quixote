@@ -1,6 +1,7 @@
 """Behavior of the shared TPC-H runner harness and suite core selection."""
 from contextlib import contextmanager
 from decimal import Decimal
+import argparse
 import hashlib
 import json
 import os
@@ -511,10 +512,30 @@ def test_a_chart_leaves_no_engine_out_silently(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import render_benchmark_charts as charts
 
-    directory = _scaling_dir(tmp_path, "new", "a" * 40, "cpu", [("duckdb", 64, 24.0), ("quixote-sql-open", 64, 11.0)])
-    with pytest.raises(ValueError, match="no line for quixote-sql-open"):
+    directory = _scaling_dir(tmp_path, "new", "a" * 40, "cpu", [("duckdb", 64, 24.0), ("clickhouse-local", 64, 31.0), ("quixote-sql-open", 64, 11.0)])
+    with pytest.raises(ValueError, match="no line for clickhouse"):
         charts.load_scaling(directory)
-    assert set(charts.load_scaling(directory, exclude_engines={"quixote-sql-open"})["totals"]) == {"duckdb"}
+    data = charts.load_scaling(directory, exclude_engines={"clickhouse-local"})
+    assert data["totals"] == {"duckdb": {64: 24.0}, "quixote-sql": {64: 11.0}}
+    assert "Quixote SQL aaaaaaa (opened scans)" in charts.render_scaling_svg(data, "light")
+
+
+def test_a_chart_names_the_settings_that_a_result_was_measured_with(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import render_benchmark_charts as charts
+
+    sweep = _scaling_dir(tmp_path, "sweep", "a" * 40, "cpu", [("duckdb-metadata-cache", 64, 24.0), ("duckdb-metadata-cache", 8, 90.0)])
+    measured = [f"duckdb-metadata-cache-{n}t.json" for n in (64, 8)]
+    # An older sweep, before engines.py changed: its caption says what it used.
+    for name in measured:
+        _edit_report(sweep, name, lambda r: r.update(settings={"options": {"older_option": "7"}}))
+    assert "DuckDB 1 (older_option = 7)" in charts.render_scaling_svg(charts.load_scaling(sweep), "light")
+    for name in measured:
+        _edit_report(sweep, name, lambda r: r.pop("settings"))
+    assert "DuckDB 1 (settings not recorded)" in charts.render_scaling_svg(charts.load_scaling(sweep), "light")
+    _edit_report(sweep, measured[0], lambda r: r.update(settings={"options": {}}))
+    with pytest.raises(ValueError, match="other settings at some thread counts"):
+        charts.load_scaling(sweep)
 
 
 def test_a_chart_names_the_files_that_were_read(tmp_path: Path):
@@ -526,6 +547,23 @@ def test_a_chart_names_the_files_that_were_read(tmp_path: Path):
     rewrite = {"source_manifest_sha256": "0" * 64, "writer": "duckdb 2.1", "parquet_version": "V2"}
     _rewrite(directory / "suite.json", lambda suite: suite.update(rewrite=rewrite))
     assert "Parquet V2 files by duckdb 2.1" in charts.render_scaling_svg(charts.load_scaling(directory), "light")
+
+
+def test_a_chart_needs_every_engine_that_failed_to_be_left_out(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import render_benchmark_charts as charts
+
+    cpu = "AMD EPYC 7763 64-Core Processor"
+    sweep = _scaling_dir(tmp_path, "sweep", "a" * 40, cpu, [("quixote", 64, 10.0), ("quixote", 32, 18.0), ("duckdb", 32, 30.0)])
+    failed = {"engine": "duckdb", "threads": 64, "status": "failed", "error": "stopped by signal 9"}
+    _rewrite(sweep / "suite.json", lambda s: s["runs"].append(failed))
+    with pytest.raises(ValueError, match="duckdb failed at 64 threads .stopped by signal 9."):
+        charts.load_scaling(sweep)
+    assert set(charts.load_scaling(sweep, exclude_engines={"duckdb"})["totals"]) == {"quixote"}
+    # The same for results that come from an earlier sweep.
+    ours = _scaling_dir(tmp_path, "ours", "b" * 40, cpu, [("quixote", 64, 9.0)])
+    with pytest.raises(ValueError, match="duckdb failed at 64 threads"):
+        charts.load_scaling(ours, baseline_dir=sweep)
 
 
 def test_load_scaling_draws_only_what_the_suite_recorded(tmp_path: Path):
@@ -640,11 +678,26 @@ def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
     assert suite.run_engine([sys.executable, "-c", "pass"], dict(os.environ), timeout=30) is True
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("import sys; print('Installed 3 packages', file=sys.stderr); sys.exit(3)", "exit code 3: Installed 3 packages"),
+    ("import os; os.kill(os.getpid(), 9)", "stopped by signal 9"),
+    # Lines of an error can be indented like the frames of the traceback before it.
+    ("raise ValueError('Catalog Error: no such table\\nLINE 1: from x\\n             ^')",
+     "exit code 1: ValueError: Catalog Error: no such table LINE 1: from x ^"),
+    ("try: 1 / 0\nexcept ZeroDivisionError as e: raise KeyError('second') from e", "exit code 1: KeyError: 'second'"),
+])
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals")
+def test_a_failed_engine_is_recorded_with_what_it_said_last(code: str, expected: str):
+    from benchmarks.tpch import suite
+
     with pytest.raises(subprocess.CalledProcessError) as error:
-        suite.run_engine([sys.executable, "-c", "raise SystemExit(3)"], dict(os.environ), timeout=30)
-    assert error.value.stderr == "exit code 3"
+        suite.run_engine([sys.executable, "-c", code], dict(os.environ), timeout=30)
+    assert error.value.stderr == expected
 
 
+CHECKS = ("client_checks", "file_reads")
 FAILING_RUNNER = """
 import sys
 sys.path.insert(0, {root!r})
@@ -656,35 +709,77 @@ with naming_failure("Q02"):
 """
 
 
-@pytest.mark.parametrize("benchmark, broken, sound", [("tpch", "acero", "polars"), ("clickbench", "chdb", "clickhouse-local")])
-def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(tmp_path: Path, monkeypatch, benchmark: str, broken: str, sound: str):
+@pytest.fixture(params=["tpch", "clickbench"])
+def small_suite(request, tmp_path: Path, monkeypatch):
+    """Runs a suite whose engines write a complete report at once, or fail if they are in `broken`."""
     from benchmarks.clickbench import suite as clickbench
+    from benchmarks.engines import CONFIGURATIONS
     from benchmarks.tpch import suite as tpch
 
-    suite = {"tpch": tpch, "clickbench": clickbench}[benchmark]
-    report = {"engine": sound, "version": "1", "threads": 1, "runs": 1, "total_median_ms": 1.0, "queries": [],
-              "summary": {"passed": 22, "failed": 0, "total": 22}}
-    failing = FAILING_RUNNER.format(root=str(REPO_ROOT))
-
-    def command(engine: str, _args, _threads: int, out: Path) -> tuple[list[str], dict]:
-        code = failing if engine == broken else f"import pathlib; pathlib.Path({str(out)!r}).write_text({json.dumps(report)!r})"
-        return [sys.executable, "-c", code], {}
-
-    monkeypatch.setattr(suite, "engine_command", command)
-    monkeypatch.setattr(clickbench, "summarize", lambda out_dir: "")
+    suite = {"tpch": tpch, "clickbench": clickbench}[request.param]
     data, out = tmp_path / "data", tmp_path / "out"
     data.mkdir()
     (data / "manifest.json").write_text(json.dumps({"scale": "1", "dataset": "small", "rows": 1, "partitions": 1, "tables": {}, "queries": {}}))
-    monkeypatch.setattr(sys, "argv", ["suite.py", "--data-dir", str(data), "--out-dir", str(out), "--engines", f"{broken},{sound}",
-                                      "--threads", "1", "--runs", "1", "--pin", "none"])
-    for _ in range(2):  # Running it again retries the failed engine and keeps one record of it.
-        with pytest.raises(SystemExit, match=f"{broken} at 1 threads failed"):
-            suite.main()
-        runs = {r["engine"]: r for r in json.loads((out / "suite.json").read_text())["runs"]}
-        assert runs[broken]["status"] == "failed" and "result" not in runs[broken]
-        assert runs[broken]["error"] == "ValueError: cannot read x.parquet Query Q02 failed."
-        assert runs[sound]["result"] == f"{sound}-1t.json" and (out / f"{sound}-1t.json").exists()
-    assert len(json.loads((out / "suite.json").read_text())["runs"]) == 2
+    ran: list[tuple[str, int]] = []
+    broken: set[str] = set()
+
+    def command(engine: str, _args, threads: int, path: Path) -> tuple[list[str], dict]:
+        ran.append((engine, threads))
+        passed = 22 if suite is tpch else 1
+        report = {"engine": engine, "version": "1", "threads": threads, "runs": 1, "total_median_ms": 1.0, "dataset": "small", "rows": 1,
+                  "queries": [{"query": "Q00", "status": "pass", "median_ms": 1.0}],
+                  "summary": {"passed": passed, "failed": 0, "total": passed},
+                  "settings": {"options": CONFIGURATIONS[engine].options}}
+        code = FAILING_RUNNER.format(root=str(REPO_ROOT)) if engine in broken else \
+            f"import pathlib; pathlib.Path({str(path)!r}).write_text({json.dumps(report)!r})"
+        return [sys.executable, "-c", code], {}
+
+    def run(engines: str, threads: str) -> dict:
+        ran.clear()
+        queries = ["--queries", "0"] if suite is clickbench else []
+        monkeypatch.setattr(sys, "argv", ["suite.py", "--data-dir", str(data), "--out-dir", str(out), "--engines", engines,
+                                          "--threads", threads, "--runs", "1", "--pin", "none", *queries])
+        suite.main()
+        return json.loads((out / "suite.json").read_text())
+
+    monkeypatch.setattr(suite, "engine_command", command)
+    return argparse.Namespace(run=run, out=out, ran=ran, broken=broken)
+
+
+def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(small_suite):
+    manifest = small_suite.run("chdb,duckdb", "1")
+    # Both were checked. Then chDB's result is damaged, and measuring it again fails.
+    manifest.update({kind: {r["engine"]: {"ok": True, "script_sha256": r["sha256"]} for r in manifest["runs"]} for kind in CHECKS})
+    (small_suite.out / "suite.json").write_text(json.dumps(manifest))
+    (small_suite.out / "chdb-1t.json").write_text("{}")
+    small_suite.broken.add("chdb")
+    for _ in range(2):
+        with pytest.raises(SystemExit, match="chdb at 1 threads failed"):
+            small_suite.run("chdb,duckdb,datafusion", "1")
+        manifest = json.loads((small_suite.out / "suite.json").read_text())
+        runs = {r["engine"]: r for r in manifest["runs"]}
+        assert len(manifest["runs"]) == 3 and set(runs) == {"chdb", "duckdb", "datafusion"}
+        assert runs["chdb"]["status"] == "failed" and "result" not in runs["chdb"]
+        assert runs["chdb"]["error"] == "exit code 1: ValueError: cannot read x.parquet Query Q02 failed."
+        assert sorted(p.name for p in small_suite.out.glob("*t.json")) == ["datafusion-1t.json", "duckdb-1t.json"]
+        assert {kind: set(manifest[kind]) for kind in CHECKS} == dict.fromkeys(CHECKS, {"duckdb"})
+    assert small_suite.ran == [("chdb", 1)]  # Nothing else was missing the second time.
+
+
+def test_a_resumed_sweep_keeps_no_result_of_another_setup(small_suite, monkeypatch):
+    from dataclasses import replace
+
+    from benchmarks.engines import CONFIGURATIONS
+
+    now = CONFIGURATIONS["duckdb-metadata-cache"]
+    monkeypatch.setitem(CONFIGURATIONS, "duckdb-metadata-cache", replace(now, options={"older": "setting"}))
+    small_suite.run("duckdb,duckdb-metadata-cache", "2,1")
+    monkeypatch.setitem(CONFIGURATIONS, "duckdb-metadata-cache", now)
+    manifest = small_suite.run("duckdb-metadata-cache", "2")
+    # The result at 1 thread is not measured again here, but it must not stand beside the new one.
+    assert small_suite.ran == [("duckdb-metadata-cache", 2)]
+    assert sorted((r["engine"], r["threads"]) for r in manifest["runs"]) == [("duckdb", 1), ("duckdb", 2), ("duckdb-metadata-cache", 2)]
+    assert not (small_suite.out / "duckdb-metadata-cache-1t.json").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and process groups")

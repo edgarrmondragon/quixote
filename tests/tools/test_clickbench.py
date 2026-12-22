@@ -519,6 +519,12 @@ def test_clickbench_43_queries_match_duckdb_on_synthetic_parquet(tmp_path: Path,
     assert len(started) == 1 and report["summary"]["passed"] == 2
     assert 0 <= count["peak_working_bytes"] < grouping["peak_working_bytes"]
 
+    # Without room in memory, a query that may write no temporary files fails. It must not write them quietly.
+    tight = {"query_ids": [32], "threads": 1, "runs": 1, "query_memory_limit": "256 KiB", "allow_failures": True}
+    kept, spilled = (bench_quixote.run_benchmark(data_dir, max_spill_bytes=limit, **tight)["queries"][0] for limit in ("none", "1 GiB"))
+    assert kept["status"] == "fail" and "ResourceLimitError" in kept["error"]
+    assert spilled["status"] == "pass" and spilled["total_spilled_bytes"] > 0
+
 
 def test_chdb_q03_and_q28_adaptations_match_duckdb(tmp_path: Path) -> None:
     """Verify pinned chDB 4.5.1 matches DuckDB on Q03 64-bit sum overflow and Q28 URL extraction."""

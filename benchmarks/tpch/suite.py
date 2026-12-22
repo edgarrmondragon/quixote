@@ -3,7 +3,7 @@
 Usage:
   uv run --no-sync python benchmarks/tpch/suite.py \\
     --data-dir build/tpch-data/sf100 --out-dir build/tpch-results/sf100 \\
-    --engines quixote,duckdb-metadata-cache,acero,datafusion-metadata-cache --threads 64,32,16,8,4,2,1 --runs 3
+    --engines quixote,duckdb-metadata-cache,acero,datafusion-pushdown --threads 64,32,16,8,4,2,1 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
 results to `<engine>-<threads>t.json`. On Linux with
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -56,7 +57,7 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-metadata-cache")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion-pushdown")
 # How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
 # as other engines do with a metadata cache. Only the last SQL one declares primary keys.
 QUIXOTE_ENGINES = {
@@ -292,15 +293,51 @@ def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple
             text = said.read()
             print(text, end="", file=sys.stderr, flush=True)
     if code:
-        raise subprocess.CalledProcessError(code, cmd, stderr=last_words(text) or f"exit code {code}")
+        ended = f"stopped by signal {-code}" if code < 0 else f"exit code {code}"
+        raise subprocess.CalledProcessError(code, cmd, stderr=": ".join(filter(None, [ended, last_words(text)])))
     return True
 
 
 def last_words(text: str) -> str:
-    """The error at the end of a traceback, without the traceback and without this host's paths."""
-    lines = text.rstrip().splitlines()
-    start = max((i + 1 for i, line in enumerate(lines) if line.startswith("  ")), default=0)
-    return " ".join(lines[start:][-4:])[-1000:].replace(f"{REPO_ROOT}/", "").replace(str(Path.home()), "~")
+    """The error that a runner ended with, without the traceback before it and without this host's paths."""
+    _, traceback, end = text.rstrip().rpartition("Traceback (most recent call last):\n")
+    lines = end.splitlines()
+    if traceback:
+        # The frames are indented. So can be lines of the error, but not its first one.
+        lines = list(itertools.dropwhile(lambda line: line.startswith("  "), lines))
+    said = " ".join(line.strip() for line in lines[-8:])
+    return said[-1000:].replace(f"{REPO_ROOT}/", "").replace(str(Path.home()), "~")
+
+
+def set_aside(path: Path) -> None:
+    """Keep a report that no longer counts, under a name that nothing takes for a result."""
+    path.replace(path.with_name(f"{path.stem}.failed{path.suffix}"))
+
+
+def forget_outdated(out_dir: Path, manifest: dict, measured: Callable[[str, int], bool]) -> None:
+    """Drop every result that this suite would measure differently, or that suite.json does not know.
+
+    That covers all engines and thread counts in the directory, not only those of this call. One
+    line of a chart could otherwise join results of two setups.
+    """
+    kept = {r["result"] for r in manifest["runs"] if r.get("result") and measured(r["engine"], r["threads"])}
+    for path in sorted(out_dir.glob("*-*t.json")):
+        if path.name not in kept:
+            set_aside(path)
+            print(f"set aside {path.name} (incomplete, unrecorded or of another setup)", flush=True)
+    manifest["runs"] = [r for r in manifest["runs"] if not r.get("result") or r["result"] in kept]
+
+
+def write_manifest(path: Path, manifest: dict) -> None:
+    """Save a sweep's record. A client check or read count stays only as long as the result it was made for."""
+    results = {run["sha256"] for run in manifest["runs"] if "sha256" in run}
+    for kind in ("client_checks", "file_reads"):
+        checks = manifest.get(kind, {})
+        for engine in [e for e, check in checks.items() if check.get("script_sha256") not in results]:
+            del checks[engine]
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2) + "\n")
+    tmp.replace(path)
 
 
 def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
@@ -332,11 +369,12 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
             run_engine(cmd, {**runner_environment(), **turn_env}, None, lock_fd)
         raw = out.read_bytes()
-        checks[engine] = {**bench_client.compare(json.loads(ours.read_text()), json.loads(raw)),
+        checks[engine] = {**bench_client.compare(benchmark, json.loads(ours.read_text()), json.loads(raw)),
                           "command": cmd, "script_sha256": digest,
                           "result": f"clients/{out.name}", "sha256": hashlib.sha256(raw).hexdigest()}
         save()
-        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client", flush=True)
+        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client"
+              + (f"; {checks[engine]['explained']}" if "explained" in checks[engine] else ""), flush=True)
     return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
 
 
@@ -351,10 +389,14 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
     recorded = manifest.setdefault("file_reads", {})
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
-        if recorded.get(engine, {}).get("threads") == threads or engine.startswith(UNTRACED_ENGINES):
+        if engine.startswith(UNTRACED_ENGINES):
             continue
-        if not (args.out_dir / f"{engine}-{threads}t.json").exists():  # It ran into the time limit, which strace has not.
+        timed = args.out_dir / f"{engine}-{threads}t.json"
+        if not timed.exists():  # It failed or ran into the time limit, which strace has not.
             print(f"{engine} has no result at {threads} threads, so its reads are not counted", flush=True)
+            continue
+        digest = hashlib.sha256(timed.read_bytes()).hexdigest()
+        if recorded.get(engine, {}).get("script_sha256") == digest:
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)
@@ -377,7 +419,7 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
             report.unlink(missing_ok=True)
         out = directory / f"{engine}.json"
         out.write_text(json.dumps(counts, indent=1) + "\n")
-        recorded[engine] = {"threads": threads, **file_reads.summarize(counts), "result": f"reads/{out.name}",
+        recorded[engine] = {"threads": threads, "script_sha256": digest, **file_reads.summarize(counts), "result": f"reads/{out.name}",
                             "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
         save()
         print(f"{engine}: {recorded[engine]['most_footers']}", flush=True)
@@ -409,9 +451,9 @@ def main() -> None:
     parser.add_argument("--engines", default=",".join(ENGINES))
     parser.add_argument("--threads", default="8", help="Comma-separated thread counts, run in this order")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--io-threads", type=int, default=8, help="Quixote I/O threads")
-    parser.add_argument("--memory-limit", default="16 GiB", help="Quixote runtime memory limit")
-    parser.add_argument("--query-memory-limit", default="8 GiB", help="Quixote per-query budget")
+    parser.add_argument("--io-threads", type=harness.io_threads, default="default", help="Quixote I/O threads")
+    parser.add_argument("--memory-limit", default="default", help="Quixote runtime memory limit, such as '16 GiB'")
+    parser.add_argument("--query-memory-limit", default="default", help="Quixote per-query budget")
     parser.add_argument("--build-dir", type=Path, default=None,
                         help="Quixote build tree for eval.py's SIMD audit (default: the package build "
                              "under build/wheel, else build/dev)")
@@ -480,9 +522,11 @@ def main() -> None:
     manifest.update(expected)
 
     def save_manifest() -> None:
-        tmp = manifest_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(manifest, indent=2) + "\n")
-        tmp.replace(manifest_path)
+        write_manifest(manifest_path, manifest)
+
+    forget_outdated(args.out_dir, manifest, lambda engine, threads: is_recorded_report(
+        args.out_dir / f"{engine}-{threads}t.json", engine, threads, manifest))
+    save_manifest()
 
     # An engine that timed out is not tried again at that thread count or below.
     timed_out = {r["engine"]: r["threads"] for r in manifest["runs"] if r.get("status") == "timed_out"}
@@ -495,17 +539,10 @@ def main() -> None:
                 continue
             out = args.out_dir / f"{engine}-{threads}t.json"
             if out.exists():
-                if is_recorded_report(out, engine, threads, manifest):
-                    print(f"skip {out.name} (verified)", flush=True)
-                    continue
-                # An incomplete report, or one written just before an interruption
-                # that suite.json never recorded, cannot be published. Run it again.
-                failed_copy = out.with_name(f"{out.stem}.failed{out.suffix}")
-                out.replace(failed_copy)
-                print(f"retry {out.name} (incomplete or unrecorded report saved to {failed_copy.name})", flush=True)
-            # The new run replaces any earlier record of this result.
-            manifest["runs"] = [r for r in manifest["runs"] if r.get("result") != out.name
-                                and (r["engine"], r["threads"], r.get("status")) != (engine, threads, "failed")]
+                print(f"skip {out.name} (verified)", flush=True)
+                continue
+            # The new run replaces the record of one that failed.
+            manifest["runs"] = [r for r in manifest["runs"] if (r["engine"], r["threads"]) != (engine, threads)]
             tmp_out = out.with_name(f"{out.stem}.tmp{out.suffix}")
             tmp_out.unlink(missing_ok=True)
             cmd, extra_env = engine_command(engine, args, threads, tmp_out)

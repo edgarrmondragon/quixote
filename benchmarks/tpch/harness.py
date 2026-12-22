@@ -129,6 +129,22 @@ def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> li
     return samples_ms
 
 
+def unless_default(value: str | int) -> str | int | None:
+    """A setting of a Quixote runtime. "default" is what a program gets that does not name it."""
+    return None if value == "default" else value
+
+
+def io_threads(text: str) -> str | int:
+    """The --io-threads option: a number, or "default"."""
+    return text if text == "default" else int(text)
+
+
+def limits(runtime, session) -> dict[str, int]:
+    """What the settings of a Quixote runtime came to on this host."""
+    return {"io_threads": runtime.io_threads, "memory_limit_bytes": runtime.memory_limit,
+            "query_memory_limit_bytes": session.query_memory_limit}
+
+
 @contextlib.contextmanager
 def naming_failure(query: str):
     """Add the query to an engine's error. The suites record the end of what a failed runner says."""
