@@ -103,6 +103,7 @@ def collect(data: Path) -> dict:
     (data / spec["review"]).read_text()
     tables: dict[str, dict] = {}
     checked: set[tuple[str, str, str]] = set()
+    cores: dict[tuple[str, int], list[int]] = {}
     for sweep in spec["sweep"]:
         names = sweep["rounds"]
         if len(set(names)) != len(names):
@@ -114,6 +115,9 @@ def collect(data: Path) -> dict:
             suite = loaded["suite"]
             if loaded["table"] != rounds[0]["table"] or suite["dataset_sha256"] != table["dataset_sha256"]:
                 raise ValueError(f"{name} did not read the same files on the same machine as {names[0]}")
+            for threads, cpus in loaded["placements"].items():
+                if cores.setdefault((rounds[0]["table"].rpartition("/")[0], threads), cpus) != cpus:
+                    raise ValueError(f"{name} used other cores at {threads} threads than the sweeps before it")
             checked |= {(_benchmark(loaded["table"]), engine, loaded["versions"].get(engine))
                         for engine, check in suite.get("client_checks", {}).items() if check["ok"]}
         table["sources"] += names

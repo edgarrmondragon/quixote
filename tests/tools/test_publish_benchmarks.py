@@ -18,7 +18,8 @@ HOST = {"platform": "Linux-7", "machine": "x86_64", "cpu_model": "AMD EPYC 7763 
 
 
 def write_suite(directory: Path, runs: dict[tuple[str, int], float], *, files: str = "a" * 64, rewrite: str | None = None,
-                clients: tuple[str, ...] = (), other_cpu_s: float = 0.1) -> str:
+                clients: tuple[str, ...] = (), other_cpu_s: float = 0.1,
+                first_core: int = 0) -> str:
     """One TPC-H suite in which every query of a run takes the given time."""
     directory.mkdir(parents=True)
     records = []
@@ -29,7 +30,7 @@ def write_suite(directory: Path, runs: dict[tuple[str, int], float], *, files: s
         name = f"{engine}-{threads}t.json"
         (directory / name).write_bytes(raw)
         records.append({"engine": engine, "threads": threads, "result": name, "sha256": hashlib.sha256(raw).hexdigest(),
-                        "cpus": list(range(threads)), "other_cpu_s": other_cpu_s, "wall_s": 10.0})
+                        "cpus": list(range(first_core, first_core + threads)), "other_cpu_s": other_cpu_s, "wall_s": 10.0})
     (directory / "suite.json").write_text(json.dumps({
         "source": {"commit": "f" * 40, "dirty": False}, "host": HOST, "data_scale": "100", "dataset_sha256": files,
         "timed_runs": 3, "pin": "physical", "numa_node": 0, "runs": records,
@@ -97,6 +98,7 @@ def test_ratios_compare_the_same_files_and_small_differences_are_equal(data: Pat
     (lambda d: describe(d, ["v1-1"], ["v2-1", "v2-2"]), "one round"),
     (lambda d: describe(d, ["v1-1", "slow"], ["v2-1", "v2-2"]), "rounds differ by"),
     (lambda d: describe(d, ["v1-1", "other-files"], ["v2-1", "v2-2"]), "did not read the same files"),
+    (lambda d: describe(d, ["v1-1", "v1-2"], ["other-cores", "v2-2"]), "other cores at 64 threads"),
     (lambda d: describe(d, ["v1-1", "busy"], ["v2-1", "v2-2"]), "other processes used"),
     (lambda d: describe(d, ["unchecked-1", "unchecked-2"], ["v2-1", "v2-2"]), "through its own client"),
     (lambda d: describe(d, ["v1-1", "v1-1"], ["v2-1", "v2-2"]), "same round twice"),
@@ -107,6 +109,7 @@ def test_a_sweep_that_cannot_be_checked_is_refused(data: Path, change, message: 
     runs = {("duckdb", 64): 200.0, (CACHED, 64): 150.0, (OPENED, 64): 100.0}
     write_suite(data / "slow", {**runs, (CACHED, 64): 170.0})
     write_suite(data / "other-files", runs, files="c" * 64)
+    write_suite(data / "other-cores", {(CACHED, 64): 90.0}, files="b" * 64, rewrite="V2", first_core=64)
     write_suite(data / "busy", runs, other_cpu_s=60.0)
     write_suite(data / "unchecked-1", runs)
     write_suite(data / "unchecked-2", runs)
