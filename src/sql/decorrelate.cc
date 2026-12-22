@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <array>
 #include <span>
+#include "sql/interval.h"
 #include "sql/planner_internal.h"
 #include "sql/cardinality.h"
 #include "sql/join_order.h"
@@ -142,19 +143,6 @@ bool IsNiladicCurrentDate(const ExprAst& ast) {
 bool IsNiladicCurrentTimestamp(const ExprAst& ast) {
   return ast.kind == ExprKind::Column && ast.qualifier.empty() && ast.physical.empty() && !ast.flag &&
          detail::FoldAscii(ast.text) == "current_timestamp";
-}
-
-std::optional<std::string> TryNormalizeIntervalUnit(std::string_view raw) {
-  std::string u = detail::FoldAscii(raw);
-  if (u == "years" || u == "quarters" || u == "months" || u == "weeks" || u == "days" ||
-      u == "hours" || u == "minutes" || u == "seconds" || u == "milliseconds" || u == "microseconds") {
-    u.pop_back();
-  }
-  if (u == "year" || u == "quarter" || u == "month" || u == "week" || u == "day" ||
-      u == "hour" || u == "minute" || u == "second" || u == "millisecond" || u == "microsecond") {
-    return u;
-  }
-  return std::nullopt;
 }
 
 std::string NormalizeIntervalUnit(std::string_view raw, Position pos, std::string_view what) {
@@ -858,6 +846,10 @@ bool IsFoldableScalar(const detail::ExprNode& n) {
     case Op::Epoch:
     case Op::DateAddInterval:
     case Op::DateDiff:
+    case Op::Strftime:
+    case Op::Strptime:
+    case Op::MakeDate:
+    case Op::MakeTime:
     case Op::StartsWith:
     case Op::EndsWith:
     case Op::Contains:
@@ -2667,7 +2659,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "quarter") return {v.expr.Quarter(), Type::Int64, false, nullptr};
         return {v.expr.Epoch(), Type::Float64, false, nullptr};
       }
-      if (fn == "date_part") {
+      if (auto bound = BindDateFunction(st, fn, ast, cols, group_env, windows)) return std::move(*bound);
+      if (fn == "date_part" || fn == "datepart") {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_PART requires (unit, expr)");
         const std::string raw_unit = RequireConstString(ast.args[0], "DATE_PART unit");
         std::string unit = detail::FoldAscii(raw_unit);

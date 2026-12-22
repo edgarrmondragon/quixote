@@ -105,6 +105,10 @@ enum class Op {
   Epoch,
   DateAddInterval,
   DateDiff,
+  Strftime,
+  Strptime,
+  MakeDate,
+  MakeTime,
   Chr,
   ParseFloat32,
   FormatFloat32,
@@ -157,6 +161,7 @@ inline bool OwnsStringBytes(Op op) {
     case Op::FormatInteger:
     case Op::FormatFloat32:
     case Op::FormatTemporal:
+    case Op::Strftime:
     case Op::Lower:
     case Op::Upper:
     case Op::LPad:
@@ -183,6 +188,9 @@ inline bool CanFailOnARow(Op op) {
     case Op::DateTrunc:
     case Op::DateAddInterval:
     case Op::DateDiff:
+    case Op::Strptime:
+    case Op::MakeDate:
+    case Op::MakeTime:
     case Op::Abs:
     case Op::RegexpReplace:
     case Op::LPad:
@@ -230,6 +238,7 @@ struct ExprAccess {
   static Expr AvgDistinct(Expr value);
 };
 struct RegexProgram;
+class TimeFormat;
 struct BoundExpr {
   Op op;
   Type type;
@@ -243,6 +252,7 @@ struct BoundExpr {
   std::shared_ptr<const InList> membership;
   int64_t length = 0;
   std::shared_ptr<const RegexProgram> regex;
+  std::shared_ptr<const TimeFormat> time_format;  // what `text` says
   std::vector<std::shared_ptr<const BoundExpr>> fields;
 };
 template <typename Visit>

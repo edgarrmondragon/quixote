@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "sql/ast.h"
 #include "sql/catalog.h"
+#include "sql/interval.h"
 #include "sql/types.h"
 #include "quixote/error.h"
 #include <algorithm>
@@ -1572,15 +1573,29 @@ class Parser {
       CountChain(links, Peek().pos);
       const Position p = Peek().pos;
       std::string op = Advance().text;
-      ExprAst e;
-      e.kind = ExprKind::Binary;
-      e.pos = p;
-      e.text = std::move(op);
-      SetArgs(e, std::move(left), ParseMul());
-      FinalizeExpr(e);
-      left = std::move(e);
+      auto right = ParseMul();
+      if (left.kind == ExprKind::Interval && !left.args.empty()) {
+        if (op == "-") Fail(p, "cannot subtract temporal value from INTERVAL");
+        std::swap(left, right);
+      }
+      left = AddTerm(std::move(left), std::move(op), std::move(right), p);
     }
     return left;
+  }
+
+  // left + right or left - right. The parts of INTERVAL '1 year 2 months' apply in turn.
+  ExprAst AddTerm(ExprAst left, std::string op, ExprAst right, Position p) {
+    if (right.kind == ExprKind::Interval && !right.args.empty()) {
+      for (auto& part : right.args) left = AddTerm(std::move(left), op, std::move(part), p);
+      return left;
+    }
+    ExprAst e;
+    e.kind = ExprKind::Binary;
+    e.pos = p;
+    e.text = std::move(op);
+    SetArgs(e, std::move(left), std::move(right));
+    FinalizeExpr(e);
+    return e;
   }
 
   ExprAst ParseMul() {
@@ -1678,7 +1693,8 @@ class Parser {
   }
 
   ExprAst ParseInterval(Position p) {
-    // Supports INTERVAL '90' DAY, INTERVAL '90 days', INTERVAL 90 DAY
+    // Supports INTERVAL '90' DAY, INTERVAL '90 days', INTERVAL 90 DAY, and as an Interval
+    // with parts in args, INTERVAL '1 year 2 months'.
     std::string val_text, unit_text;
     if (Peek().kind == TokKind::String) {
       std::string raw = Advance().text;
@@ -1694,6 +1710,19 @@ class Parser {
         if (ns != std::string::npos) unit_text = rest.substr(ns);
       } else {
         val_text = std::move(raw);
+      }
+      const bool whole = val_text.find_first_not_of("0123456789", val_text.starts_with('-') || val_text.starts_with('+')) ==
+                             std::string::npos && val_text.find_first_of("0123456789") != std::string::npos;
+      const bool unit_follows = unit_text.empty() && Peek().kind == TokKind::Ident && !IsAliasStopKeyword(Peek().folded);
+      if (unit_text.empty() ? !unit_follows : !whole || !TryNormalizeIntervalUnit(unit_text)) {
+        auto parts = ParseIntervalText(val_text + " " + unit_text, p);
+        if (parts.size() == 1) return std::move(parts.front());
+        ExprAst e;
+        e.kind = ExprKind::Interval;
+        e.pos = p;
+        e.args = std::move(parts);
+        FinalizeExpr(e);
+        return e;
       }
     } else if (Peek().kind == TokKind::Number) {
       val_text = Advance().text;
@@ -2119,6 +2148,8 @@ class Parser {
       }
       call.window = std::move(win);
     }
+    if (call.text == "date_add" && call.args.size() == 2 && !call.flag && !call.filter && !call.window)
+      return AddTerm(std::move(call.args[0]), "+", std::move(call.args[1]), p);
     FinalizeExpr(call);
     return call;
   }

@@ -1,0 +1,262 @@
+"""SQL date functions and compound intervals compared with DuckDB."""
+import datetime as dt
+
+import pyarrow as pa
+import pytest
+import quixote as qe
+from runtime_factory import make_runtime
+
+T = pa.table({
+    "d": pa.array([dt.date(2024, 1, 31), dt.date(2024, 2, 29), dt.date(1969, 12, 28), None], pa.date32()),
+    "ts": pa.array([dt.datetime(2024, 1, 31, 1, 2, 3, 456789), dt.datetime(2024, 2, 29, 23, 59, 59),
+                    dt.datetime(1969, 12, 28, 13, 0, 0, 5), None], pa.timestamp("us")),
+    "s": pa.array(["2024-03-05 7:08", "1969-1-2 23:59", "2024-02-29 00:00", None]),
+    "n": pa.array([1, 0, -1, None], pa.int64()),
+    "ns": pa.array([1709622489123456789, 0, -1, None], pa.timestamp("ns")),
+})
+
+
+@pytest.fixture(scope="module")
+def session():
+    with make_runtime(cpu_threads=2, io_threads=1) as runtime, qe.Session(runtime) as opened:
+        opened.register("t", T)
+        yield opened
+
+
+@pytest.fixture(scope="module")
+def duck():
+    import duckdb
+
+    with duckdb.connect() as con:
+        con.execute("SET TimeZone = 'UTC'")
+        con.register("t", T)
+        yield con
+
+
+def rows(session, sql):
+    table = pa.table(session.sql(sql).collect())
+    return list(zip(*(column.to_pylist() for column in table.columns), strict=True))
+
+
+def same(session, duck, expression, source="t"):
+    """The expression has DuckDB's values, over a column's rows and in the same order."""
+    sql = f"SELECT {expression} AS x FROM {source}"
+    want = [tuple(row.values()) for row in duck.sql(sql).to_arrow_table().to_pylist()]
+    got = rows(session, sql)
+
+    def plain(value):  # DuckDB returns DATE plus an interval as a TIMESTAMP; Quixote keeps the DATE.
+        if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+            return dt.datetime.combine(value, dt.time())
+        return value.replace(tzinfo=None) if isinstance(value, dt.datetime) else value
+
+    assert [tuple(map(plain, r)) for r in got] == [tuple(map(plain, r)) for r in want], expression
+    return [r[0] for r in got]
+
+
+@pytest.mark.parametrize("spec", [
+    "%a", "%A", "%w", "%u", "%d", "%-d", "%b", "%h", "%B", "%m", "%-m", "%y", "%-y", "%Y", "%H", "%-H", "%I", "%-I",
+    "%p", "%M", "%-M", "%S", "%-S", "%f", "%n", "%g", "%j", "%-j", "%U", "%W", "%V", "%G", "%%", "%x", "%X", "%T",
+    "%c", "%z", "%Z",
+])
+def test_sql_strftime_specifier(session, duck, spec):
+    same(session, duck, f"strftime(ts, '{spec}')")
+    same(session, duck, f"strftime(d, '[{spec}] é')")
+
+
+def test_sql_strftime_forms(session, duck):
+    assert same(session, duck, "strftime(ts, '%Y-%m-%d %H:%M:%S.%f')")[0] == "2024-01-31 01:02:03.456789"
+    assert same(session, duck, "strftime('%Y/%m', d)") == ["2024/01", "2024/02", "1969/12", None]
+    assert same(session, duck, "strftime(d, '%Y' || '-%m')")[0] == "2024-01"
+    assert same(session, duck, "strftime(d, NULL)") == [None] * 4
+    # Week numbers around New Year, years outside four digits, and every hour's AM or PM.
+    same(session, duck, "strftime(DATE '2018-12-25' + CAST(i AS INTEGER) * 1, '%Y %G %V %U %W %j %u %w')",
+         "(VALUES (0),(6),(7),(12),(13),(371),(372),(378),(737),(738),(739),(1102),(1103),(1833),(1834)) v(i)")
+    same(session, duck, "strftime(TIMESTAMP '2024-01-01 00:30:00' + INTERVAL 1 HOUR, '%I %p')")
+    for day in ("0044-03-15", "0044-03-15 (BC)", "12024-03-15"):
+        same(session, duck, f"strftime(DATE '{day}', '%Y|%y|%G|%j')", "(VALUES (1)) v(i)")
+    assert same(session, duck, "strftime(ns, '%S %f %n %g')")[0] == "09 123456 123456789 123"
+    same(session, duck, "strftime(TIMESTAMPTZ '2024-01-01 01:02:03+02', '%c %z %Z')", "(VALUES (1)) v(i)")
+
+
+@pytest.mark.parametrize("text, spec", [
+    ("2024-01-01", "%Y-%m-%d"), ("2024-1-5", "%Y-%m-%d"), ("20240105", "%Y%m%d"), ("240105", "%y%m%d"),
+    ("12:30", "%H:%M"), ("5", "%d"), ("2024", "%Y"), ("123", "%Y"), ("2024 60", "%Y %j"), ("2024 60 5", "%Y %j %m"),
+    ("12 AM", "%I %p"), ("12 pm", "%I %p"), ("01:00 PM", "%H:%M %p"), ("5 PM 3", "%I %p %H"), ("12", "%I"),
+    ("1.5", "%S.%f"), ("1.12", "%S.%g"), ("68", "%y"), ("69", "%y"), ("JAN 5 2024", "%b %d %Y"),
+    ("march 5 2024", "%B %d %Y"), ("Mon 2024-03-05", "%a %Y-%m-%d"), ("Tuesday", "%A"), ("2024%", "%Y%%"),
+    ("2024-01-01T05:06:07", "%Y-%m-%dT%H:%M:%S"), ("é2024", "é%Y"), ("2024-1-1 1:2:3", "%c"), ("07:08:09", "%X"),
+    ("  2024-01-01  ", "%Y-%m-%d"), ("2024  01", "%Y %m"), ("2024 01", "%Y  %m"), ("2024 01", "%-Y %-m"),
+    ("2024-01-01 00:00 +0530", "%Y-%m-%d %H:%M %z"), ("2024-01-01 00:00 -05:30", "%Y-%m-%d %H:%M %z"),
+    ("2024-01-01 00:00 +05", "%Y-%m-%d %H:%M %z"),
+    # Not a match.
+    ("2024-13-01", "%Y-%m-%d"), ("2024-02-30", "%Y-%m-%d"), ("2023 366", "%Y %j"), ("2024 0", "%Y %j"),
+    ("24:00", "%H:%M"), ("60", "%S"), ("13 PM", "%I %p"), ("0 PM", "%I %p"), ("13:00 PM", "%H:%M %p"),
+    ("12345", "%Y"), ("-2024", "%Y"), ("", "%Y"), ("2024-01-01x", "%Y-%m-%d"), ("202401", "%Y %m"),
+    ("2024 01", "%Y%m"), ("2024", "%Y "), ("2024X", "%Yx"), ("Janu 5", "%b %d"), ("99", "%m"), ("0", "%d"),
+    ("1.1234567", "%S.%f"), ("1.", "%S.%f"), ("2024-01-01 +5", "%Y-%m-%d %z"), ("2024-01-01 05", "%Y-%m-%d %z"),
+    ("2024-01-01Z", "%Y-%m-%d%z"),
+])
+def test_sql_strptime(session, duck, text, spec):
+    import duckdb
+
+    source = f"(VALUES ('{text}'), (NULL)) v(s)"
+    if "-Y" in spec:  # DuckDB has no %-Y.
+        spec = spec.replace("%-Y", "%Y")
+    try:
+        want = duck.execute(f"SELECT strptime(s, '{spec}') FROM {source}").fetchall()
+    except duckdb.Error:
+        with pytest.raises(ValueError, match="strptime"):
+            session.sql(f"SELECT strptime(s, '{spec}') FROM {source}").collect()
+        assert rows(session, f"SELECT try_strptime(s, '{spec}') FROM {source}") == [(None,), (None,)]
+        return
+    assert want[0] != (None,)
+    for function in ("strptime", "try_strptime"):
+        same(session, duck, f"{function}(s, '{spec}')", source)
+
+
+def test_sql_strptime_types_and_formats(session, duck):
+    got = pa.table(session.sql(
+        "SELECT strptime(s, '%Y-%m-%d %H:%M') AS a, strptime('1 +00', '%d %z') AS b, strptime('1.5', '%S.%n') AS c FROM t"
+    ).collect())
+    assert got.schema.types == [pa.timestamp("us"), pa.timestamp("us", tz="UTC"), pa.timestamp("ns")]
+    same(session, duck, "strptime(s, '%Y-%m-%d %H:%M')")
+    assert rows(session, "SELECT strftime(strptime('1.123456789', '%S.%n'), '%n')") == [("123456789",)]
+    for bad in ("%Q", "%", "", "%-f"):
+        with pytest.raises(ValueError, match="format"):
+            session.sql(f"SELECT strptime(s, '{bad}') FROM t")
+        with pytest.raises(ValueError, match="format"):
+            session.sql(f"SELECT strftime(d, '{bad}') FROM t")
+    # A week number does not say which day, and a zone name needs a time zone database.
+    for unsupported in ("%Y %U", "%Y %W", "%G %V", "%H %Z"):
+        with pytest.raises(NotImplementedError, match="strptime"):
+            session.sql(f"SELECT strptime(s, '{unsupported}') FROM t")
+    with pytest.raises(NotImplementedError, match="constant"):
+        session.sql("SELECT strftime(d, s) FROM t")
+
+
+@pytest.mark.parametrize("expression", [
+    "dayname(d)", "monthname(d)", "dayname(ts)", "monthname(ts)", "last_day(d)", "last_day(ts)",
+    "dayname(NULL)", "last_day(NULL)", "last_day(DATE '2023-02-01')", "last_day(DATE '1900-02-01')",
+    "make_date(2020 + n, 2, 27 + n)", "make_date(NULL, 1, n)", "make_date(2000, 2, 29)", "make_date(0, 1, 1) IS NULL",
+    "make_time(n + 1, 2, 3.5)", "make_time(1, 2, 3.1234567)", "make_time(1, 2, 60.5)",
+    "make_timestamp(2024, 1, 2, 3, 4, 5.678901)", "make_timestamp(2024, 12, 31, 23, 59, 60.0)",
+    "make_timestamp(2024, 1, 1, 24, 0, 0)", "make_timestamp(2024, 1, 1, 0, 0, 59.9999999)",
+    "make_timestamp(2024, 1, n + 2, 3, 4, n + 1.25)",
+    "date_add(d, INTERVAL 1 DAY)", "date_add(ts, INTERVAL '1 month')", "date_add(d, 5)",
+    "epoch_ms(d)", "epoch_ms(n)", "epoch_ms(1700000000123)", "epoch_ms(NULL)",
+    "to_timestamp(n)", "to_timestamp(1.5)", "to_timestamp(-1.5)", "to_timestamp(0.0000005)", "to_timestamp(0.0000015)",
+    "to_timestamp(n + 0.25)", "to_timestamp(NULL)", "datepart('year', d)", "datepart('dow', ts)",
+])
+def test_sql_date_function(session, duck, expression):
+    same(session, duck, expression)
+
+
+def test_sql_date_function_types(session):
+    got = pa.table(session.sql(
+        "SELECT make_date(2024, 1, 2) a, make_time(1, 2, 3) b, make_timestamp(2024, 1, 2, 3, 4, 5) c, last_day(ts) d, "
+        "epoch_ms(ts) e, epoch_ms(n) f, to_timestamp(n) g, dayname(d) h FROM t").collect())
+    assert got.schema.types == [pa.date32(), pa.time64("us"), pa.timestamp("us"), pa.date32(), pa.int64(),
+                                pa.timestamp("us"), pa.timestamp("us", tz="UTC"), pa.string()]
+
+
+def test_sql_epoch_ms_floors_as_other_conversions_do(session, duck):
+    # The last microsecond of 1969 is in millisecond -1. DuckDB truncates it to 0, the next one.
+    sql = "SELECT epoch_ms(TIMESTAMP '1969-12-31 23:59:59.999999')"
+    assert duck.execute(sql).fetchall() == [(0,)]
+    assert rows(session, sql) == [(-1,)]
+
+
+@pytest.mark.parametrize("expression", [
+    "make_date(2024, 2, 30)", "make_date(2024, 13, 1)", "make_date(2024, 1, 0)", "make_date(2023, 2, 29)",
+    "make_date(5881580, 7, 12)", "make_date(9999999999, 1, 1)", "make_time(24, 0, 1)", "make_time(1, 60, 0)",
+    "make_time(1, 2, 61)", "make_time(1, 2, -1)", "make_time(1, 2, CAST('nan' AS DOUBLE))",
+    "make_timestamp(2024, 1, 1, 25, 0, 0)", "make_timestamp(2024, 2, 30, 0, 0, 0)", "make_timestamp(2024, 1, 1, 24, 0, 1)",
+    "to_timestamp(CAST('inf' AS DOUBLE))", "to_timestamp(1e20)",
+])
+def test_sql_date_function_out_of_range(session, duck, expression):
+    import duckdb
+
+    with pytest.raises(duckdb.Error):
+        duck.execute(f"SELECT {expression}").fetchall()
+    with pytest.raises(ValueError):
+        session.sql(f"SELECT {expression}").collect()
+    # Only a row that is read can fail.
+    assert rows(session, f"SELECT {expression} FROM t WHERE n > 5") == []
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT make_date(2024.6, 1, 1)", "SELECT make_date(2024, 1)", "SELECT dayname(5)", "SELECT strftime(TIME '01:02:03', '%H')",
+    "SELECT last_day('x')", "SELECT time_bucket(INTERVAL '1 day', 5)", "SELECT to_timestamp(DATE '2024-01-01')",
+])
+def test_sql_date_function_rejects_other_types(session, sql):
+    with pytest.raises((ValueError, TypeError)):
+        session.sql(sql).collect()
+
+
+@pytest.mark.parametrize("width", [
+    "1 day", "1 week", "1 month", "1 quarter", "1 year", "1 hour", "1 minute", "1 second", "1 millisecond",
+    "15 minutes", "6 hours", "36 hours", "5 days", "2 weeks", "3 months", "5 months", "5 years", "1 day 12 hours",
+    "1 year 6 months", "250 milliseconds",
+])
+def test_sql_time_bucket(session, duck, width):
+    same(session, duck, f"time_bucket(INTERVAL '{width}', ts)")
+    same(session, duck, f"time_bucket(INTERVAL '{width}', d)")
+    same(session, duck, f"time_bucket(INTERVAL '{width}', TIMESTAMP '1999-12-30 05:00:00.123456')")
+    got = pa.table(session.sql(f"SELECT time_bucket(INTERVAL '{width}', d) a, time_bucket('{width}', ts) b FROM t").collect())
+    assert got.schema.types == [pa.date32(), pa.timestamp("us")]
+
+
+@pytest.mark.parametrize("width", ["0 days", "-1 day", "1 month 1 day"])
+def test_sql_time_bucket_rejects_a_width(session, width):
+    with pytest.raises((ValueError, NotImplementedError), match="time_bucket"):
+        session.sql(f"SELECT time_bucket(INTERVAL '{width}', ts) FROM t")
+
+
+@pytest.mark.parametrize("interval", [
+    "1 year 2 months", "1 month 1 day", "1 month -1 day", "1 month 1 day 2 hours", "1 year -2 months", "1 day 1 day",
+    "1 month 40 days", "1 day 02:03:04", "1 day 02:03:04.5", "1 day -02:03:04", "1 day 02:03", "02:03:04", "-02:03:04",
+    "1 DAY 2 Hours", "1h30m", "1d", "1 hr 5 mins 6 secs", "2 mons 3 w", "1 y 1 mon 1 d 1 h 1 m 1 s 1 ms 1 us",
+    "1 decade", "2 centuries 1 decade", "1 millennium", "1.5 days", "1.3 weeks", "2.5 hours", "1.23456789 seconds",
+    "1 year 2 months ago", "-1 day ago", "90 seconds 90 minutes", "2", "1.5", "  1   day  2   hours ",
+])
+def test_sql_compound_interval(session, duck, interval):
+    for expression in (f"ts + INTERVAL '{interval}'", f"ts - INTERVAL '{interval}'", f"INTERVAL '{interval}' + ts",
+                       f"d + INTERVAL '{interval}'", f"d - INTERVAL '{interval}'",
+                       f"DATE '2024-01-31' + INTERVAL '{interval}'", f"date_add(ts, INTERVAL '{interval}')",
+                       f"TIMESTAMP '2024-03-31 12:00:00' - INTERVAL '{interval}'"):
+        same(session, duck, expression)
+
+
+def test_sql_compound_interval_keeps_a_date_without_a_time_unit(session):
+    got = pa.table(session.sql("SELECT d + INTERVAL '1 year 2 months' a, d + INTERVAL '1 day 0 hours' b FROM t").collect())
+    assert got.schema.types == [pa.date32(), pa.timestamp("us")]
+    # A comparison with a constant still reaches the scan as one.
+    folded = session.sql("SELECT d FROM t WHERE d < DATE '2025-03-31' - INTERVAL '1 year 2 months'").explain()
+    assert folded == session.sql("SELECT d FROM t WHERE d < DATE '2024-01-31'").explain()
+
+
+@pytest.mark.parametrize("interval", [
+    "", "day", "1 foo", "1 year, 2 months", "1 year 2", "1 day 1:2:3 4 hours", "1.5 months", "1e2 days", "- 1 day",
+    "99999999999999999999 days 1 hour", "9223372036854775807 years 1 day", "1 day ago 2 days",
+])
+def test_sql_invalid_interval(session, interval):
+    with pytest.raises((ValueError, NotImplementedError), match="(?i)interval"):
+        session.sql(f"SELECT ts + INTERVAL '{interval}' FROM t")
+
+
+def test_sql_date_function_names_remain_column_names(session):
+    names = ["strftime", "make_date", "last_day", "dayname", "date_add", "epoch_ms", "time_bucket", "datepart"]
+    session.register("cols", pa.table({name: pa.array([i], pa.int64()) for i, name in enumerate(names)}))
+    assert rows(session, f"SELECT {', '.join(names)} FROM cols") == [tuple(range(len(names)))]
+
+
+def test_sql_date_functions_take_parameters():
+    pytest.importorskip("adbc_driver_manager.dbapi")
+    import quixote.adbc
+
+    with quixote.adbc.connect() as conn, conn.cursor() as cur:
+        cur.adbc_ingest("t", T, mode="create")
+        cur.execute("SELECT strftime(d, ?), make_date(?, 1, 2) FROM t WHERE n = ?", ("%Y", 2020, 1))
+        assert cur.fetchall() == [("2024", dt.date(2020, 1, 2))]
+        cur.execute("SELECT strptime(?, '%Y-%m-%d'), to_timestamp(?)", ("2024-05-06", 1.5))
+        assert cur.fetchall() == [(dt.datetime(2024, 5, 6), dt.datetime(1970, 1, 1, 0, 0, 1, 500000, tzinfo=dt.UTC))]
