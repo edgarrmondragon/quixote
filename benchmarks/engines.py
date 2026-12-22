@@ -14,6 +14,7 @@ class Configuration:
     engine: str  # Runs bench_<engine>.py.
     label: str
     flags: tuple[str, ...] = ()
+    settings: str = "default settings"
     why: str = ""
     link: str = ""
 
@@ -24,6 +25,7 @@ CONFIGURATIONS = {
         "duckdb",
         "DuckDB (metadata cache)",
         ("--parquet-metadata-cache",),
+        settings="parquet_metadata_cache = true",
         why="Keeps Parquet footers in memory between queries. Off by default.",
         link="https://duckdb.org/docs/2.0/configuration/overview.html",
     ),

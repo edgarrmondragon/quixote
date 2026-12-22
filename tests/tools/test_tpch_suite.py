@@ -377,6 +377,28 @@ def test_load_scaling_reads_one_sweep_and_names_its_commit(tmp_path: Path):
     assert len(notes) == 3
 
 
+def test_an_engine_is_drawn_in_its_fastest_configuration(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import render_benchmark_charts as charts
+
+    both = _scaling_dir(tmp_path, "both", "a" * 40, "cpu", [
+        ("duckdb", 8, 90.0), ("duckdb", 64, 24.0),
+        # Faster at the highest shared core count, which decides, and slower at 8.
+        ("duckdb-metadata-cache", 8, 95.0), ("duckdb-metadata-cache", 64, 18.0),
+    ])
+    data = charts.load_scaling(both)
+    assert data["totals"] == {"duckdb": {8: 95.0, 64: 18.0}}
+    svg = charts.render_scaling_svg(data, "light")
+    assert "DuckDB 1 (parquet_metadata_cache = true)" in svg
+
+    defaults = _scaling_dir(tmp_path, "defaults", "a" * 40, "cpu", [("duckdb", 64, 24.0)])
+    assert "DuckDB 1 (default settings)" in charts.render_scaling_svg(charts.load_scaling(defaults), "light")
+
+    apart = _scaling_dir(tmp_path, "apart", "a" * 40, "cpu", [("duckdb", 8, 90.0), ("duckdb-metadata-cache", 64, 18.0)])
+    with pytest.raises(ValueError, match="no core count in common"):
+        charts.load_scaling(apart)
+
+
 def test_load_scaling_draws_only_what_the_suite_recorded(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import render_benchmark_charts as charts
