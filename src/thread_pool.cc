@@ -14,9 +14,15 @@
 #include <utility>
 #include <vector>
 #ifdef _WIN32
-#include <process.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 
-#include "win32.h"
+#include <process.h>
 #else
 #include <pthread.h>
 #include <unistd.h>
