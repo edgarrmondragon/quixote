@@ -25,6 +25,9 @@ struct Position {
 // The tallest expression tree the recursive binder accepts: 1000 chained operators,
 // DuckDB's default max_expression_depth, have height 1001.
 inline constexpr uint32_t kMaxAstDepth = 1001;
+struct ExprAst;
+// Joins the terms of a long AND or OR, both associative, into a tree of little depth.
+ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms);
 
 struct ExprAst;
 struct QueryAst;

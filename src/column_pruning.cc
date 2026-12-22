@@ -238,6 +238,7 @@ struct Remaps {
 };
 
 bool ReadsHostTable(const Input& input) {
+  CheckStack();
   if (input.join) return ReadsHostTable(*input.join->left.input) || ReadsHostTable(*input.join->right.input);
   if (input.set_op) return ReadsHostTable(*input.set_op->left.input) || ReadsHostTable(*input.set_op->right.input);
   return input.open != nullptr;
@@ -247,6 +248,7 @@ bool ReadsHostTable(const Input& input) {
 // columns for every SharedResult and host table, and returning the actual output
 // mask a child must keep (including any forced sort/group/throwing columns).
 ColMask AnalyzeChild(const JoinChild& child, const ColMask& out_needed, Demand& demand) {
+  CheckStack();
   const auto stages = FlattenStages(*child.plan);
   std::vector<ColMask> stage_kept(stages.size());
   ColMask cur = out_needed;
@@ -420,6 +422,7 @@ std::shared_ptr<const BoundPlan> RewriteStage(const BoundPlan& stage,
 }
 
 PrunedChild PruneChild(const JoinChild& child, const ColMask& out_needed, const Remaps& remaps) {
+  CheckStack();
   const auto stages = FlattenStages(*child.plan);
   std::vector<ColMask> stage_kept(stages.size());
   ColMask cur = out_needed;

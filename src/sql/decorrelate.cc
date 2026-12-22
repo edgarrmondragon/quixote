@@ -202,7 +202,7 @@ bool TryExtractConstDate(const PlannerState& st, const std::vector<ColumnRef>& c
   }
   if (ast.kind == ExprKind::Binary && (ast.text == "+" || ast.text == "-") && ast.args.size() == 2) {
     std::chrono::sys_days base;
-    if (TryExtractConstDate(st, cols, ast.args[0], base) && ast.args[1].kind == ExprKind::Interval) {
+    if (ast.args[1].kind == ExprKind::Interval && TryExtractConstDate(st, cols, ast.args[0], base)) {
       const auto u = TryNormalizeIntervalUnit(ast.args[1].text);
       if (!u || !IsDateOnlyIntervalUnit(*u)) return false;
       int64_t cnt = ParseSqlInt64(ast.args[1].extra, ast.args[1].pos);
@@ -304,7 +304,7 @@ bool TryExtractConstTimestamp(const PlannerState& st, const std::vector<ColumnRe
         cast_to = Type::Timestamp(TimeUnit::Micro, cast_to->timezone());
     };
     ConstTimestamp base;
-    if (TryExtractConstTimestamp(st, cols, ast.args[0], base) && ast.args[1].kind == ExprKind::Interval) {
+    if (ast.args[1].kind == ExprKind::Interval && TryExtractConstTimestamp(st, cols, ast.args[0], base)) {
       const auto u = NormalizeIntervalUnit(ast.args[1].text, ast.args[1].pos, "interval");
       int64_t cnt = ParseSqlInt64(ast.args[1].extra, ast.args[1].pos);
       if (ast.text == "-") cnt = NegateIntervalCount(cnt, ast.pos);
@@ -479,6 +479,7 @@ bool ScopeHas(const std::vector<ColumnRef>& cols, const ExprAst& ast) {
 // subqueries keep their own scopes and are not entered.
 void BindOuterRefsToPhysical(ExprAst& ast, const std::vector<ColumnRef>& inner_cols,
                              const std::vector<ColumnRef>& outer_cols) {
+  detail::CheckStack(ast.ast_depth);
   if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists ||
       ast.kind == ExprKind::InSubquery || ast.kind == ExprKind::QuantifiedSubquery) {
     for (auto& a : ast.args) BindOuterRefsToPhysical(a, inner_cols, outer_cols);
@@ -1064,6 +1065,7 @@ bool IsPureUntypedNullNode(const detail::ExprNode& node) {
 // Retypes untyped-null result leaves inside compound conditionals while preserving
 // any conditions/operands (e.g. CASE WHEN 1 % 0 = 0 THEN NULL ELSE NULL END).
 Expr RewriteUntypedNullExpr(Expr expr, Type target) {
+  detail::CheckStack();
   const auto& node = detail::ExprAccess::Get(expr);
   switch (node.op) {
     case detail::Op::TypedNull:
@@ -1784,6 +1786,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
 BoundVal BindExpr(PlannerState& st, const ExprAst& ast, const std::vector<ColumnRef>& cols,
                   GroupEnv* group_env, std::vector<WindowBinding>* windows,
                   std::optional<Type> expected_type) {
+  detail::CheckStack(ast.ast_depth);
   const uint64_t refs_before = st.param_refs_seen;
   auto val = BindExprNode(st, ast, cols, group_env, windows, expected_type);
   if (st.inferred_params && st.params.empty() && st.param_refs_seen != refs_before) {
@@ -1794,13 +1797,13 @@ BoundVal BindExpr(PlannerState& st, const ExprAst& ast, const std::vector<Column
 
 namespace {
 
-Expr FoldBalanced(std::vector<Expr> terms, bool is_and) {
+Expr FoldBalanced(std::vector<Expr> terms, Expr (Expr::*join)(Expr) const) {
   auto build = [&](auto& self, size_t lo, size_t hi) -> Expr {
     if (lo + 1 == hi) return std::move(terms[lo]);
     const size_t mid = lo + (hi - lo) / 2;
     Expr l = self(self, lo, mid);
     Expr r = self(self, mid, hi);
-    return is_and ? std::move(l).And(std::move(r)) : std::move(l).Or(std::move(r));
+    return (l.*join)(std::move(r));
   };
   return build(build, 0, terms.size());
 }
@@ -1818,7 +1821,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
   }
 
   switch (ast.kind) {
-    case ExprKind::Column: {
+    case ExprKind::Column: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (!ast.physical.empty()) {
         for (const auto& c : cols) {
           if (c.physical == ast.physical) return BindColumnRef(st, c, expected_type);
@@ -1867,20 +1870,20 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         (void)ResolveColumn(cols, ast.qualifier, ast.text, ast.pos, false);
       }
       return BindColumnRef(st, *c, expected_type);
-    }
+    }();
 
     case ExprKind::Star:
       Fail(ast.pos, "'*' is not allowed in this expression");
 
-    case ExprKind::Null: {
+    case ExprKind::Null: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (expected_type) return {LitNull(*expected_type), *expected_type, false, &ast};
       return {LitNull(Type::Int32), Type::Int32, true, &ast};
-    }
+    }();
 
     case ExprKind::Boolean:
       return {Lit(ast.flag), Type::Boolean, false, &ast};
 
-    case ExprKind::Number: {
+    case ExprKind::Number: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (!ast.flag) {
         return {Lit(ParseSqlInt64(ast.text, ast.pos)), Type::Int64, false, &ast};
       }
@@ -1891,7 +1894,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         return {std::move(expr), t, false, &ast};
       }
       return {Lit(ParseSqlDouble(ast.text, ast.pos)), Type::Float64, false, &ast};
-    }
+    }();
 
     case ExprKind::String:
       return {LitUtf8(ast.text), Type::Utf8, false, &ast};
@@ -1899,25 +1902,25 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
     case ExprKind::Date:
       return {Lit(ParseIsoDate(ast.text, ast.pos)), Type::Date32, false, &ast};
 
-    case ExprKind::Timestamp: {
+    case ExprKind::Timestamp: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       // Microseconds, or nanoseconds when the literal writes more than six fraction digits.
       // ast.flag2 marks an explicit WITHOUT TIME ZONE: naive, and any written offset is ignored.
       const auto parts = ParseIsoTimestampParts(ast.text, ast.pos);
       const bool zoned = ast.flag || (parts.zoned && !ast.flag2);
       const Type type = Type::Timestamp(parts.digits > 6 ? TimeUnit::Nano : TimeUnit::Micro, zoned ? "UTC" : "");
       return {LitTicks(ParseTimestampTicks(ast.text, type.unit(), ast.pos, !ast.flag2), type), type, false, &ast};
-    }
+    }();
 
-    case ExprKind::Decimal: {
+    case ExprKind::Decimal: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       auto expr = LitDecimal(ast.text);
       const Type t = detail::ExprAccess::Get(expr).type;
       return {std::move(expr), t, false, &ast};
-    }
+    }();
 
     case ExprKind::Interval:
       Fail(ast.pos, "INTERVAL can only be added to or subtracted from a DATE or TIMESTAMP");
 
-    case ExprKind::Param: {
+    case ExprKind::Param: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       const size_t idx = static_cast<size_t>(ast.param_index - 1);
       if (st.inferred_params && st.params.empty()) {
         if (st.known_params && idx < st.known_params->size() && (*st.known_params)[idx]) {
@@ -1937,9 +1940,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       }
       const auto& p = st.params[idx];
       return {ParamToExpr(p), p.type, false, &ast};
-    }
+    }();
 
-    case ExprKind::Unary: {
+    case ExprKind::Unary: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (ast.text == "not") {
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Boolean);
         v = CoerceTo(st, std::move(v), Type::Boolean, ast.pos);
@@ -1969,11 +1972,12 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         return {v.expr.Negate(), v.type, false, nullptr};
       }
       Fail(ast.pos, "unsupported unary operator: " + ast.text);
-    }
+    }();
 
-    case ExprKind::Binary: {
+    case ExprKind::Binary: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       const auto& op = ast.text;
-      if (ast.args[0].kind == ExprKind::Tuple || ast.args[1].kind == ExprKind::Tuple) {
+      if (ast.args[0].kind == ExprKind::Tuple || ast.args[1].kind == ExprKind::Tuple)
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (op != "=" && op != "!=") {
           Fail(ast.pos, "tuple comparisons only support = and !=", ErrorCode::NotImplemented);
         }
@@ -1990,22 +1994,22 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           auto [lu, ru] = UnifyForCompare(st, std::move(lj), std::move(rj), ast.pos);
           eq_terms.push_back(lu.expr.Equal(ru.expr));
         }
-        Expr eq_all = FoldBalanced(std::move(eq_terms), /*is_and=*/true);
+        Expr eq_all = FoldBalanced(std::move(eq_terms), &Expr::And);
         if (op == "!=") eq_all = eq_all.Not();
         return {std::move(eq_all), Type::Boolean, false, nullptr};
-      }
-      if (op == "and" || op == "or") {
+      }();
+      if (op == "and" || op == "or") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         auto l = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Boolean), Type::Boolean, ast.pos);
         auto r = CoerceTo(st, BindExpr(st, ast.args[1], cols, group_env, windows, Type::Boolean), Type::Boolean, ast.pos);
         return {op == "and" ? l.expr.And(r.expr) : l.expr.Or(r.expr), Type::Boolean, false, nullptr};
-      }
-      if (op == "||") {
+      }();
+      if (op == "||") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         auto l = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.pos);
         auto r = CoerceTo(st, BindExpr(st, ast.args[1], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.pos);
         return {l.expr.Concat(r.expr), Type::Utf8, false, nullptr};
-      }
+      }();
       if (op == "~" || op == "!~" || op == "~*" || op == "!~*" ||
-          op == "similar_to" || op == "not_similar_to") {
+          op == "similar_to" || op == "not_similar_to") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         const std::string display = op == "similar_to" ? "SIMILAR TO"
                                   : op == "not_similar_to" ? "NOT SIMILAR TO" : op;
         auto lhs = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
@@ -2043,10 +2047,11 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         Expr res = lhs.expr.RegexpLike(std::move(regex));
         if (negated) res = res.Not();
         return {std::move(res), Type::Boolean, false, nullptr};
-      }
+      }();
       // DATE / TIMESTAMP +/- INTERVAL
       if ((op == "+" || op == "-") &&
-          (ast.args[0].kind == ExprKind::Interval || ast.args[1].kind == ExprKind::Interval)) {
+          (ast.args[0].kind == ExprKind::Interval || ast.args[1].kind == ExprKind::Interval))
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         std::chrono::sys_days cdate;
         if (TryExtractConstDate(st, cols, ast, cdate)) return {Lit(cdate), Type::Date32, false, nullptr};
         ConstTimestamp cts;
@@ -2082,7 +2087,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           out_type = Type::Timestamp(TimeUnit::Micro, dt.type.timezone());
         }
         return {dt.expr.DateAddInterval(unit, Lit(cnt)), out_type, false, nullptr, {}, dt.has_param};
-      }
+      }();
       // Check folded constant DATE/TIMESTAMP +/- INTERVAL even if nested
       if (op == "+" || op == "-") {
         std::chrono::sys_days cdate;
@@ -2093,15 +2098,16 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
 
       auto l = BindExpr(st, ast.args[0], cols, group_env, windows);
       auto r = BindExpr(st, ast.args[1], cols, group_env, windows);
-      if (op == "is_distinct_from" || op == "is_not_distinct_from") {
+      if (op == "is_distinct_from" || op == "is_not_distinct_from") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         auto [lu, ru] = UnifyForCompare(st, std::move(l), std::move(r), ast.pos);
         return {detail::ExprAccess::IsDistinctFrom(std::move(lu.expr), std::move(ru.expr),
                                                    op == "is_not_distinct_from"),
                 Type::Boolean, false, nullptr};
-      }
+      }();
       // Arithmetic on decimals: avoid pre-widening both to identical scale if multiplication would overflow scale,
       // and keep exact decimal precision/scale rules from Quixote's Bind().
-      if (op == "+" || op == "-" || op == "*" || op == "/" || op == "//" || op == "%") {
+      if (op == "+" || op == "-" || op == "*" || op == "/" || op == "//" || op == "%")
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (l.is_untyped_null && r.is_untyped_null) {
           if (IsPureUntypedNullExpr(l.expr) && IsPureUntypedNullExpr(r.expr)) {
             const Type t = expected_type.value_or(Type::Int64);
@@ -2209,8 +2215,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           }
           return {lu.expr.IntDivide(ru.expr), lu.type, false, nullptr};
         }
-        if (op == "%") return {lu.expr.Modulo(ru.expr), lu.type, false, nullptr};
-      }
+        return {lu.expr.Modulo(ru.expr), lu.type, false, nullptr};
+      }();
       // Comparisons
       if (IsSqlIntegerLiteral(l.literal_ast)) NarrowComparisonLiterals(r, {&l, 1});
       else NarrowComparisonLiterals(l, {&r, 1});
@@ -2222,22 +2228,22 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       if (op == ">") return {lu.expr.Greater(ru.expr), Type::Boolean, false, nullptr};
       if (op == ">=") return {lu.expr.GreaterEqual(ru.expr), Type::Boolean, false, nullptr};
       Fail(ast.pos, "unsupported binary operator: " + op);
-    }
+    }();
 
-    case ExprKind::IsNull: {
+    case ExprKind::IsNull: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       auto v = BindExpr(st, ast.args[0], cols, group_env, windows);
       if (v.is_untyped_null) v = DefaultUntypedNull(st, std::move(v), Type::Int32);
       return {ast.flag ? v.expr.IsNotNull() : v.expr.IsNull(), Type::Boolean, false, nullptr};
-    }
+    }();
 
-    case ExprKind::IsBool: {
+    case ExprKind::IsBool: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       auto v = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Boolean), Type::Boolean, ast.pos);
       Expr res = ast.flag2 ? Coalesce({v.expr, Lit(false)}) : Coalesce({v.expr.Not(), Lit(false)});
       if (ast.flag) res = res.Not();
       return {std::move(res), Type::Boolean, false, nullptr};
-    }
+    }();
 
-    case ExprKind::Between: {
+    case ExprKind::Between: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       std::array<BoundVal, 3> ops{BindExpr(st, ast.args[0], cols, group_env, windows),
                                   BindExpr(st, ast.args[1], cols, group_env, windows),
                                   BindExpr(st, ast.args[2], cols, group_env, windows)};
@@ -2292,9 +2298,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
                                              ast.flag2);
       if (ast.flag) res = res.Not();
       return {std::move(res), Type::Boolean, false, nullptr};
-    }
+    }();
 
-    case ExprKind::Like: {
+    case ExprKind::Like: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (ast.extra.size() > 1 || (!ast.extra.empty() && (ast.extra[0] == '\0' || static_cast<unsigned char>(ast.extra[0]) >= 0x80)))
         Fail(ast.pos, "ESCAPE must be a single non-NUL ASCII character");
       auto lhs = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
@@ -2321,9 +2327,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       }
       if (ast.flag) res = res.Not();
       return {std::move(res), Type::Boolean, false, nullptr};
-    }
+    }();
 
-    case ExprKind::InList: {
+    case ExprKind::InList: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       if (ast.args.size() == 1) return {Lit(ast.flag), Type::Boolean, false, nullptr};
       if (ast.args[0].kind == ExprKind::Tuple) {
         const size_t arity = ast.args[0].args.size();
@@ -2355,9 +2361,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           for (size_t j = 0; j < arity; ++j) {
             row_terms.push_back(probes[j].expr.Equal(col_items[j][i].expr));
           }
-          item_terms.push_back(FoldBalanced(std::move(row_terms), /*is_and=*/true));
+          item_terms.push_back(FoldBalanced(std::move(row_terms), &Expr::And));
         }
-        Expr any_match = FoldBalanced(std::move(item_terms), /*is_and=*/false);
+        Expr any_match = FoldBalanced(std::move(item_terms), &Expr::Or);
         if (ast.flag) any_match = any_match.Not();
         return {std::move(any_match), Type::Boolean, false, nullptr};
       }
@@ -2410,9 +2416,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       }
       if (ast.flag) res = res.Not();
       return {std::move(res), Type::Boolean, false, nullptr};
-    }
+    }();
 
-    case ExprKind::Case: {
+    case ExprKind::Case: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       const bool simple = ast.flag;
       size_t idx = 0;
       if (simple) {
@@ -2500,7 +2506,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         cur = IfElse(std::move(arms[i - 1].cond), std::move(tv.expr), std::move(cur));
       }
       return {std::move(cur), target, !has_type, nullptr, std::move(untyped_params)};
-    }
+    }();
 
     case ExprKind::Cast: {
       const Type target = ParseSqlType(ast);
@@ -2512,7 +2518,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       return out;
     }
 
-    case ExprKind::Subscript: {
+    case ExprKind::Subscript: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       auto container = BindExpr(st, ast.args[0], cols, group_env, windows);
       if (container.type.is_list()) {
         const int64_t idx = RequireConstInt(ast.args[1], "list subscript");
@@ -2530,9 +2536,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         return {container.expr.MapGet(std::move(key.expr)), container.type.item_field().type, false, nullptr};
       }
       Fail(ast.pos, "subscript requires a LIST or MAP expression", ErrorCode::Type);
-    }
+    }();
 
-    case ExprKind::Call: {
+    case ExprKind::Call: return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
       const std::string fn = detail::FoldAscii(ast.text);
       if (ast.window) {
         if (!windows) Fail(ast.pos, "window function is not allowed in this clause");
@@ -2546,7 +2552,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
       if (ast.filter) Fail(ast.pos, "FILTER is only valid on aggregate functions");
 
       // Conditional & null functions
-      if (fn == "coalesce" || fn == "ifnull" || fn == "nvl" || fn == "greatest" || fn == "least") {
+      if (fn == "coalesce" || fn == "ifnull" || fn == "nvl" || fn == "greatest" || fn == "least")
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if ((fn == "ifnull" || fn == "nvl") && ast.args.size() != 2)
           Fail(ast.pos, (fn == "ifnull" ? "IFNULL" : "NVL") + std::string(" requires 2 arguments"));
         if (ast.args.empty()) Fail(ast.pos, fn + " requires at least 1 argument");
@@ -2580,8 +2587,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
                         : fn == "least"  ? Least(std::move(exprs))
                                          : Coalesce(std::move(exprs));
         return {std::move(combined), target, !has_type, nullptr, std::move(untyped_params)};
-      }
-      if (fn == "typeof") {
+      }();
+      if (fn == "typeof") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "TYPEOF requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (!v.is_untyped_null) {
@@ -2654,8 +2661,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         };
         std::string name = v.is_untyped_null ? "\"NULL\"" : sql_type_name(sql_type_name, v.type);
         return {LitUtf8(std::move(name)), Type::Utf8, false, nullptr};
-      }
-      if (fn == "nullif") {
+      }();
+      if (fn == "nullif") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "NULLIF requires 2 arguments");
         auto a = BindExpr(st, ast.args[0], cols, group_env, windows);
         auto b = BindExpr(st, ast.args[1], cols, group_env, windows);
@@ -2674,8 +2681,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         }
         auto [au, bu] = UnifyPair(st, std::move(a), std::move(b), ast.pos);
         return {NullIf(std::move(au.expr), std::move(bu.expr)), au.type, untyped, nullptr, std::move(untyped_params)};
-      }
-      if (fn == "if" || fn == "iff") {
+      }();
+      if (fn == "if" || fn == "iff") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3) Fail(ast.pos, (fn == "if" ? "IF" : "IFF") + std::string(" requires 3 arguments"));
         auto c = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Boolean), Type::Boolean, ast.pos);
         auto t = BindExpr(st, ast.args[1], cols, group_env, windows);
@@ -2695,10 +2702,10 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         }
         auto [tu, eu] = UnifyPair(st, std::move(t), std::move(e), ast.pos);
         return {IfElse(std::move(c.expr), std::move(tu.expr), std::move(eu.expr)), tu.type, untyped, nullptr, std::move(untyped_params)};
-      }
+      }();
 
       // Math functions
-      if (fn == "abs" || fn == "floor" || fn == "ceil" || fn == "ceiling") {
+      if (fn == "abs" || fn == "floor" || fn == "ceil" || fn == "ceiling") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, expected_type);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Float64, ast.pos);
@@ -2706,8 +2713,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         const Type out_t = (v.type.id() == TypeId::Decimal128) ? Type::Decimal128(v.type.precision(), 0) : v.type;
         if (fn == "floor") return {v.expr.Floor(), out_t, false, nullptr};
         return {v.expr.Ceil(), out_t, false, nullptr};
-      }
-      if (fn == "round") {
+      }();
+      if (fn == "round") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.empty() || ast.args.size() > 2) Fail(ast.pos, "ROUND requires 1 or 2 arguments");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, expected_type);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Float64, ast.pos);
@@ -2723,8 +2730,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
                                ? Type::Decimal128(v.type.precision(), std::clamp<int>(digits, 0, v.type.scale()))
                                : v.type;
         return {v.expr.Round(digits), out_t, false, nullptr};
-      }
-      if (fn == "trunc") {
+      }();
+      if (fn == "trunc") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.empty() || ast.args.size() > 2) Fail(ast.pos, "TRUNC requires 1 or 2 arguments");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, expected_type);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Int64, ast.pos);
@@ -2739,8 +2746,9 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
                                ? Type::Decimal128(v.type.precision(), std::clamp<int>(digits, 0, v.type.scale()))
                                : v.type;
         return {v.expr.Trunc(digits), out_t, false, nullptr};
-      }
-      if (fn == "sqrt" || fn == "ln" || fn == "log10" || fn == "log2" || fn == "exp" || fn == "sign") {
+      }();
+      if (fn == "sqrt" || fn == "ln" || fn == "log10" || fn == "log2" || fn == "exp" || fn == "sign")
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Float64, ast.pos);
@@ -2750,8 +2758,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "log10") return {v.expr.Log10(), Type::Float64, false, nullptr};
         if (fn == "log2") return {v.expr.Log2(), Type::Float64, false, nullptr};
         return {v.expr.Exp(), Type::Float64, false, nullptr};
-      }
-      if (fn == "log") {
+      }();
+      if (fn == "log") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.empty() || ast.args.size() > 2) Fail(ast.pos, "LOG requires 1 or 2 arguments");
         if (ast.args.size() == 1) {
           auto v = BindExpr(st, ast.args[0], cols, group_env, windows);
@@ -2763,16 +2771,16 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (base.is_untyped_null) base = CoerceTo(st, std::move(base), Type::Float64, ast.pos);
         if (x.is_untyped_null) x = CoerceTo(st, std::move(x), Type::Float64, ast.pos);
         return {x.expr.Log10().Divide(base.expr.Log10()), Type::Float64, false, nullptr};
-      }
-      if (fn == "power" || fn == "pow") {
+      }();
+      if (fn == "power" || fn == "pow") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto base = BindExpr(st, ast.args[0], cols, group_env, windows);
         auto exp = BindExpr(st, ast.args[1], cols, group_env, windows);
         if (base.is_untyped_null) base = CoerceTo(st, std::move(base), Type::Float64, ast.pos);
         if (exp.is_untyped_null) exp = CoerceTo(st, std::move(exp), Type::Float64, ast.pos);
         return {base.expr.Power(exp.expr), Type::Float64, false, nullptr};
-      }
-      if (fn == "mod") {
+      }();
+      if (fn == "mod") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "MOD requires 2 arguments");
         ExprAst synthetic;
         synthetic.kind = ExprKind::Binary;
@@ -2780,7 +2788,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         synthetic.text = "%";
         synthetic.args = ast.args;
         return BindExpr(st, synthetic, cols, group_env, windows, expected_type);
-      }
+      }();
       if (fn == "pi") {
         if (!ast.args.empty()) Fail(ast.pos, "PI takes no arguments");
         return {Lit(std::numbers::pi), Type::Float64, false, nullptr};
@@ -2799,7 +2807,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (!ast.args.empty()) Fail(ast.pos, fn + " takes no arguments");
         return {LitTicks(st.statement_time_us, Type::TimestampUtc()), Type::TimestampUtc(), false, nullptr};
       }
-      if (fn == "year" || fn == "month" || fn == "day" || fn == "hour" || fn == "minute" || fn == "second") {
+      if (fn == "year" || fn == "month" || fn == "day" || fn == "hour" || fn == "minute" || fn == "second")
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         const Type def_t = (fn == "hour" || fn == "minute" || fn == "second") ? Type::TimestampUs() : Type::Date32;
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, def_t);
@@ -2811,10 +2820,10 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "hour") return {v.expr.Hour(), Type::Int32, false, nullptr};
         if (fn == "minute") return {v.expr.Minute(), Type::Int32, false, nullptr};
         return {v.expr.Second(), Type::Int32, false, nullptr};
-      }
+      }();
       if (fn == "dow" || fn == "dayofweek" || fn == "weekday" || fn == "isodow" ||
           fn == "doy" || fn == "dayofyear" || fn == "week" || fn == "weekofyear" ||
-          fn == "quarter" || fn == "epoch") {
+          fn == "quarter" || fn == "epoch") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         const Type def_t = (fn == "epoch") ? Type::TimestampUs() : Type::Date32;
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, def_t);
@@ -2826,8 +2835,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "week" || fn == "weekofyear") return {v.expr.Week(), Type::Int64, false, nullptr};
         if (fn == "quarter") return {v.expr.Quarter(), Type::Int64, false, nullptr};
         return {v.expr.Epoch(), Type::Float64, false, nullptr};
-      }
-      if (fn == "date_part") {
+      }();
+      if (fn == "date_part") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_PART requires (unit, expr)");
         const std::string raw_unit = RequireConstString(ast.args[0], "DATE_PART unit");
         std::string unit = detail::FoldAscii(raw_unit);
@@ -2845,8 +2854,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         synthetic.text = std::move(unit);
         synthetic.args = {ast.args[1]};
         return BindExpr(st, synthetic, cols, group_env, windows, expected_type);
-      }
-      if (fn == "date_trunc") {
+      }();
+      if (fn == "date_trunc") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_TRUNC requires (unit, expr)");
         std::string unit = detail::FoldAscii(RequireConstString(ast.args[0], "DATE_TRUNC unit"));
         if (unit == "years" || unit == "quarters" || unit == "months" || unit == "weeks" ||
@@ -2861,22 +2870,22 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (v.literal_ast && v.literal_ast->kind == ExprKind::String)
           v = CoerceTo(st, std::move(v), Type::TimestampUs(), ast.pos);
         return {v.expr.DateTrunc(unit), v.type, false, nullptr};
-      }
-      if (fn == "date_add_days") {
+      }();
+      if (fn == "date_add_days") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_ADD_DAYS requires (date, days)");
         auto d = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Date32);
         if (d.is_untyped_null) d = CoerceTo(st, std::move(d), Type::Date32, ast.pos);
         auto n = CoerceTo(st, BindExpr(st, ast.args[1], cols, group_env, windows, Type::Int64), Type::Int64, ast.pos);
         return {d.expr.DateAddDays(n.expr), d.type, false, nullptr};
-      }
-      if (fn == "date_diff_days") {
+      }();
+      if (fn == "date_diff_days") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "DATE_DIFF_DAYS requires (end_date, start_date)");
         auto a = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Date32);
         auto b = BindExpr(st, ast.args[1], cols, group_env, windows, Type::Date32);
         auto [au, bu] = UnifyPair(st, std::move(a), std::move(b), ast.pos);
         return {au.expr.DateDiffDays(bu.expr), Type::Int64, false, nullptr};
-      }
-      if (fn == "datediff" || fn == "date_diff") {
+      }();
+      if (fn == "datediff" || fn == "date_diff") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3) Fail(ast.pos, "DATEDIFF requires (unit, start, end)");
         const std::string unit = NormalizeIntervalUnit(
             RequireConstString(ast.args[0], "DATEDIFF unit"), ast.args[0].pos, "DATEDIFF");
@@ -2906,24 +2915,25 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (end.literal_ast && end.literal_ast->kind == ExprKind::String)
           end = CoerceTo(st, std::move(end), string_target(start.type), ast.args[2].pos);
         return {end.expr.DateDiff(unit, start.expr), Type::Int64, false, nullptr};
-      }
+      }();
 
       // String functions
-      if (fn == "length" || fn == "char_length" || fn == "character_length") {
+      if (fn == "length" || fn == "char_length" || fn == "character_length")
+        return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Utf8, ast.pos);
         if (v.type.is_list()) return {v.expr.ListLength(), Type::Int64, false, nullptr};
         return {v.expr.Length(), Type::Int64, false, nullptr};
-      }
-      if (fn == "octet_length" || fn == "byte_length") {
+      }();
+      if (fn == "octet_length" || fn == "byte_length") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (v.is_untyped_null) v = CoerceTo(st, std::move(v), Type::Utf8, ast.pos);
         return {v.expr.ByteLength(), Type::Int64, false, nullptr};
-      }
+      }();
       if (fn == "lower" || fn == "lcase" || fn == "upper" || fn == "ucase" ||
-          fn == "trim" || fn == "btrim" || fn == "ltrim" || fn == "rtrim") {
+          fn == "trim" || fn == "btrim" || fn == "ltrim" || fn == "rtrim") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.pos);
         if (fn == "lower" || fn == "lcase") return {v.expr.Lower(), v.type, false, nullptr};
@@ -2931,8 +2941,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (fn == "ltrim") return {v.expr.LTrim(), v.type, false, nullptr};
         if (fn == "rtrim") return {v.expr.RTrim(), v.type, false, nullptr};
         return {v.expr.Trim(), v.type, false, nullptr};
-      }
-      if (fn == "from_hex") {
+      }();
+      if (fn == "from_hex") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         // Hex text to bytes, folded at plan time (X'...' literals parse as from_hex): the
         // argument must be a constant, such as a literal or a bound parameter.
         if (ast.args.size() != 1) Fail(ast.pos, "from_hex takes one argument");
@@ -2954,21 +2964,19 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         };
         for (size_t i = 0; i < hex.size(); i += 2) bytes.push_back(static_cast<char>(digit(hex[i]) * 16 + digit(hex[i + 1])));
         return {LitBinary(bytes), Type::Binary(), false, nullptr};
-      }
-      if (fn == "concat") {
+      }();
+      if (fn == "concat") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         // SQL CONCAT ignores NULL arguments (unlike || which propagates NULL).
         if (ast.args.empty()) return {LitUtf8(""), Type::Utf8, false, nullptr};
-        Expr acc = LitUtf8("");
-        bool first = true;
+        std::vector<Expr> parts;
+        parts.reserve(ast.args.size());
         for (const auto& a : ast.args) {
           auto v = CoerceTo(st, BindExpr(st, a, cols, group_env, windows, Type::Utf8), Type::Utf8, a.pos);
-          Expr non_null = Coalesce({std::move(v.expr), LitUtf8("")});
-          acc = first ? std::move(non_null) : acc.Concat(std::move(non_null));
-          first = false;
+          parts.push_back(Coalesce({std::move(v.expr), LitUtf8("")}));
         }
-        return {std::move(acc), Type::Utf8, false, nullptr};
-      }
-      if (fn == "concat_ws") {
+        return {FoldBalanced(std::move(parts), &Expr::Concat), Type::Utf8, false, nullptr};
+      }();
+      if (fn == "concat_ws") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() < 2) Fail(ast.pos, "CONCAT_WS requires separator and at least 1 value");
         auto sep = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         std::vector<Expr> parts;
@@ -2978,45 +2986,45 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           parts.push_back(std::move(v.expr));
         }
         return {detail::ExprAccess::ConcatWs(std::move(sep.expr), std::move(parts)), Type::Utf8, false, nullptr};
-      }
-      if (fn == "substring" || fn == "substr") {
+      }();
+      if (fn == "substring" || fn == "substr") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2 && ast.args.size() != 3) Fail(ast.pos, fn + " requires 2 or 3 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         const int64_t start = RequireConstInt(ast.args[1], "SUBSTRING start");
         const int64_t len = ast.args.size() == 3 ? RequireConstInt(ast.args[2], "SUBSTRING length")
                                                  : std::numeric_limits<int64_t>::max();
         return {s.expr.Substr(start, len), s.type, false, nullptr};
-      }
-      if (fn == "replace") {
+      }();
+      if (fn == "replace") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3) Fail(ast.pos, "REPLACE requires 3 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.Replace(RequireConstString(ast.args[1], "REPLACE from"),
                                RequireConstString(ast.args[2], "REPLACE to")),
                 s.type, false, nullptr};
-      }
-      if (fn == "starts_with" || fn == "prefix") {
+      }();
+      if (fn == "starts_with" || fn == "prefix") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.StartsWith(RequireConstString(ast.args[1], fn + " prefix")), Type::Boolean, false, nullptr};
-      }
-      if (fn == "ends_with" || fn == "suffix") {
+      }();
+      if (fn == "ends_with" || fn == "suffix") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.EndsWith(RequireConstString(ast.args[1], fn + " suffix")), Type::Boolean, false, nullptr};
-      }
-      if (fn == "contains") {
+      }();
+      if (fn == "contains") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, "CONTAINS requires 2 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.Contains(RequireConstString(ast.args[1], "CONTAINS needle")), Type::Boolean, false, nullptr};
-      }
-      if (fn == "split_part") {
+      }();
+      if (fn == "split_part") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3) Fail(ast.pos, "SPLIT_PART requires 3 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.SplitPart(RequireConstString(ast.args[1], "SPLIT_PART delimiter"),
                                  RequireConstInt(ast.args[2], "SPLIT_PART index")),
                 s.type, false, nullptr};
-      }
-      if (fn == "left" || fn == "right" || fn == "repeat") {
+      }();
+      if (fn == "left" || fn == "right" || fn == "repeat") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
@@ -3030,8 +3038,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
                  : fn == "right" ? s.expr.Right(std::move(n.expr))
                  : s.expr.Repeat(std::move(n.expr));
         return {std::move(res), s.type, false, nullptr};
-      }
-      if (fn == "lpad" || fn == "rpad") {
+      }();
+      if (fn == "lpad" || fn == "rpad") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2 && ast.args.size() != 3) Fail(ast.pos, fn + " requires 2 or 3 arguments");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
@@ -3054,16 +3062,16 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         Expr res = fn == "lpad" ? s.expr.LPad(std::move(n.expr), std::move(pad_expr))
                                 : s.expr.RPad(std::move(n.expr), std::move(pad_expr));
         return {std::move(res), out_t, false, nullptr};
-      }
-      if (fn == "reverse") {
+      }();
+      if (fn == "reverse") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "REVERSE requires 1 argument");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
         else RecordParamType(st, s, Type::Utf8);
         if (!s.type.is_text()) Fail(ast.args[0].pos, "REVERSE requires a string argument", ErrorCode::Type);
         return {s.expr.Reverse(), s.type, false, nullptr};
-      }
-      if (fn == "strpos" || fn == "instr") {
+      }();
+      if (fn == "strpos" || fn == "instr") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
@@ -3074,32 +3082,32 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (!s.type.is_text() || !needle.type.is_text())
           Fail(ast.pos, fn + " requires string arguments", ErrorCode::Type);
         return {s.expr.Strpos(std::move(needle.expr)), Type::Int64, false, nullptr};
-      }
-      if (fn == "initcap") {
+      }();
+      if (fn == "initcap") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "INITCAP requires 1 argument");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
         else RecordParamType(st, s, Type::Utf8);
         if (!s.type.is_text()) Fail(ast.args[0].pos, "INITCAP requires a string argument", ErrorCode::Type);
         return {s.expr.InitCap(), s.type, false, nullptr};
-      }
-      if (fn == "ascii") {
+      }();
+      if (fn == "ascii") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "ASCII requires 1 argument");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
         else RecordParamType(st, s, Type::Utf8);
         if (!s.type.is_text()) Fail(ast.args[0].pos, "ASCII requires a string argument", ErrorCode::Type);
         return {s.expr.Ascii(), Type::Int32, false, nullptr};
-      }
-      if (fn == "chr") {
+      }();
+      if (fn == "chr") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "CHR requires 1 argument");
         auto n = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Int32);
         if (n.is_untyped_null) n = CoerceTo(st, std::move(n), Type::Int32, ast.args[0].pos);
         else RecordParamType(st, n, Type::Int32);
         if (!n.type.integer_bits()) Fail(ast.args[0].pos, "CHR requires an integer argument", ErrorCode::Type);
         return {n.expr.Chr(), Type::Utf8, false, nullptr};
-      }
-      if (fn == "translate") {
+      }();
+      if (fn == "translate") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3) Fail(ast.pos, "TRANSLATE requires 3 arguments");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8);
         if (s.is_untyped_null) s = CoerceTo(st, std::move(s), Type::Utf8, ast.args[0].pos);
@@ -3114,19 +3122,19 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           Fail(ast.pos, "TRANSLATE requires string arguments", ErrorCode::Type);
         const Type out_t = (s.type.offset_width() == 8 || to.type.offset_width() == 8) ? Type::LargeUtf8() : Type::Utf8;
         return {s.expr.Translate(std::move(from.expr), std::move(to.expr)), out_t, false, nullptr};
-      }
-      if (fn == "regexp_matches" || fn == "regexp_like") {
+      }();
+      if (fn == "regexp_matches" || fn == "regexp_like") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         return {s.expr.RegexpLike(RequireConstString(ast.args[1], fn + " pattern")), Type::Boolean, false, nullptr};
-      }
-      if (fn == "regexp_extract") {
+      }();
+      if (fn == "regexp_extract") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2 && ast.args.size() != 3) Fail(ast.pos, "REGEXP_EXTRACT requires 2 or 3 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         const int64_t grp = ast.args.size() == 3 ? RequireConstInt(ast.args[2], "REGEXP_EXTRACT group") : 0;
         return {s.expr.RegexpExtract(RequireConstString(ast.args[1], "REGEXP_EXTRACT pattern"), grp), s.type, false, nullptr};
-      }
-      if (fn == "regexp_replace") {
+      }();
+      if (fn == "regexp_replace") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 3 && ast.args.size() != 4) Fail(ast.pos, "REGEXP_REPLACE requires 3 or 4 arguments");
         auto s = CoerceTo(st, BindExpr(st, ast.args[0], cols, group_env, windows, Type::Utf8), Type::Utf8, ast.args[0].pos);
         bool all = false;
@@ -3138,10 +3146,10 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         return {s.expr.RegexpReplace(RequireConstString(ast.args[1], "REGEXP_REPLACE pattern"),
                                      RequireConstString(ast.args[2], "REGEXP_REPLACE replacement"), all),
                 s.type, false, nullptr};
-      }
+      }();
 
       // Nested functions
-      if (fn == "struct_pack") {
+      if (fn == "struct_pack") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.empty()) Fail(ast.pos, "STRUCT_PACK requires at least 1 field");
         std::vector<std::pair<std::string, Expr>> fields;
         std::vector<Field> type_fields;
@@ -3154,8 +3162,8 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           fields.emplace_back(std::move(fname), std::move(v.expr));
         }
         return {StructPack(std::move(fields)), Type::Struct(std::move(type_fields)), false, nullptr};
-      }
-      if (fn == "struct_field" || fn == "struct_extract") {
+      }();
+      if (fn == "struct_field" || fn == "struct_extract") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires (struct, field_name)");
         auto s = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (s.type.id() != TypeId::kStruct) Fail(ast.args[0].pos, fn + " requires a struct");
@@ -3167,23 +3175,23 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           }
         }
         Fail(ast.args[1].pos, "struct has no field '" + fname + "'");
-      }
-      if (fn == "list_length" || fn == "array_length" || fn == "len") {
+      }();
+      if (fn == "list_length" || fn == "array_length" || fn == "len") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, fn + " requires 1 argument");
         auto v = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (v.type.is_list()) return {v.expr.ListLength(), Type::Int64, false, nullptr};
         if (v.type.is_text()) return {v.expr.Length(), Type::Int64, false, nullptr};
         Fail(ast.pos, fn + " requires a list or string", ErrorCode::Type);
-      }
-      if (fn == "list_element" || fn == "array_extract") {
+      }();
+      if (fn == "list_element" || fn == "array_extract") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto l = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (!l.type.is_list()) Fail(ast.args[0].pos, fn + " requires a list", ErrorCode::Type);
         const int64_t idx = RequireConstInt(ast.args[1], fn + " index");
         if (idx == 0) return {LitNull(l.type.value_field().type), l.type.value_field().type, false, nullptr};
         return {l.expr.ListElement(idx > 0 ? idx - 1 : idx), l.type.value_field().type, false, nullptr};
-      }
-      if (fn == "list_contains" || fn == "array_contains") {
+      }();
+      if (fn == "list_contains" || fn == "array_contains") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto l = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (!l.type.is_list()) Fail(ast.args[0].pos, fn + " requires a list", ErrorCode::Type);
@@ -3192,20 +3200,20 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (needle.is_untyped_null) return {l.expr.ListContains(std::nullopt), Type::Boolean, false, nullptr};
         needle = CoerceTo(st, std::move(needle), et, ast.args[1].pos);
         return {l.expr.ListContains(std::move(needle.expr)), Type::Boolean, false, nullptr};
-      }
-      if (fn == "map_keys") {
+      }();
+      if (fn == "map_keys") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "MAP_KEYS requires 1 argument");
         auto m = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (m.type.id() != TypeId::kMap) Fail(ast.args[0].pos, "MAP_KEYS requires a map", ErrorCode::Type);
         return {m.expr.MapKeys(), Type::List(m.type.key_field()), false, nullptr};
-      }
-      if (fn == "map_values") {
+      }();
+      if (fn == "map_values") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 1) Fail(ast.pos, "MAP_VALUES requires 1 argument");
         auto m = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (m.type.id() != TypeId::kMap) Fail(ast.args[0].pos, "MAP_VALUES requires a map", ErrorCode::Type);
         return {m.expr.MapValues(), Type::List(m.type.item_field()), false, nullptr};
-      }
-      if (fn == "map_extract" || fn == "element_at") {
+      }();
+      if (fn == "map_extract" || fn == "element_at") return [&]() QUIXOTE_OWN_FRAME -> BoundVal {
         if (ast.args.size() != 2) Fail(ast.pos, fn + " requires 2 arguments");
         auto m = BindExpr(st, ast.args[0], cols, group_env, windows);
         if (m.type.id() != TypeId::kMap) Fail(ast.args[0].pos, fn + " requires a map", ErrorCode::Type);
@@ -3214,14 +3222,14 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         if (k.is_untyped_null) return {m.expr.MapGet(std::nullopt), m.type.item_field().type, false, nullptr};
         k = CoerceTo(st, std::move(k), kt, ast.args[1].pos);
         return {m.expr.MapGet(std::move(k.expr)), m.type.item_field().type, false, nullptr};
-      }
+      }();
 
       if (fn == "grouping") {
         Fail(ast.pos, "GROUPING() can only be used in SELECT, HAVING, or ORDER BY with a GROUP BY clause");
       }
 
       Fail(ast.pos, "unknown SQL function: " + ast.text, ErrorCode::NotImplemented);
-    }
+    }();
 
     case ExprKind::Tuple:
       Fail(ast.pos, "tuple expression is only supported with IN / NOT IN or equality comparison",
@@ -3445,16 +3453,7 @@ std::optional<OuterRows> OuterRowsOfSubquery(const Relation& rel, const Relation
 // Build an AND expression from a list of ASTs.
 std::optional<ExprAst> CombineConjuncts(const std::vector<ExprAst>& list) {
   if (list.empty()) return std::nullopt;
-  ExprAst cur = list[0];
-  for (size_t i = 1; i < list.size(); ++i) {
-    ExprAst next;
-    next.kind = ExprKind::Binary;
-    next.pos = list[i].pos;
-    next.text = "and";
-    next.args = {std::move(cur), list[i]};
-    cur = std::move(next);
-  }
-  return cur;
+  return CombineTerms("and", list);
 }
 
 bool HasGroupBy(const SelectAst& sel) {
@@ -3920,9 +3919,9 @@ ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& i
       outer_null_terms.push_back(Col(outer_k[j]).IsNull());
       ik_cols.push_back(Col(inner_k[j]));
     }
-    Expr inner_all_not_null = FoldBalanced(std::move(inner_nn_terms), /*is_and=*/true);
-    Expr inner_any_null = FoldBalanced(std::move(inner_null_terms), /*is_and=*/false);
-    Expr outer_any_null = FoldBalanced(std::move(outer_null_terms), /*is_and=*/false);
+    Expr inner_all_not_null = FoldBalanced(std::move(inner_nn_terms), &Expr::And);
+    Expr inner_any_null = FoldBalanced(std::move(inner_null_terms), &Expr::Or);
+    Expr outer_any_null = FoldBalanced(std::move(outer_null_terms), &Expr::Or);
     const std::string hit_p = st.FreshCol("__thit");
     Query exact_keys = inner.query.Filter(std::move(inner_all_not_null)).Select(ik_cols).Distinct();
     {
@@ -3973,7 +3972,7 @@ ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& i
       nf_terms.push_back(
           Col(outer_k[j]).IsNull().Or(Col(inner_k[j]).IsNull()).Or(Col(outer_k[j]).Equal(Col(inner_k[j]))));
     }
-    Expr nonfalse = FoldBalanced(std::move(nf_terms), /*is_and=*/true);
+    Expr nonfalse = FoldBalanced(std::move(nf_terms), &Expr::And);
     const bool flip_nm = !st.inferred_params &&
                          EstimateCardinality(rel.query) < EstimateCardinality(bucketed_inner);
     rel.query = flip_nm
@@ -4118,8 +4117,8 @@ ExprAst DecorrelateTupleInMark(PlannerState& st, Relation& rel, const ExprAst& i
         Col(outer_probe_names[j]).IsNull().Or(Col(inner_val_names[j]).IsNull())
             .Or(Col(outer_probe_names[j]).Equal(Col(inner_val_names[j]))));
   }
-  Expr pair_exact = FoldBalanced(std::move(exact_terms), /*is_and=*/true);
-  Expr pair_nonfalse = FoldBalanced(std::move(nf_terms), /*is_and=*/true);
+  Expr pair_exact = FoldBalanced(std::move(exact_terms), &Expr::And);
+  Expr pair_nonfalse = FoldBalanced(std::move(nf_terms), &Expr::And);
   std::vector<Expr> aggs;
   aggs.reserve(rel.columns.size() + 2);
   for (const auto& c : rel.columns) aggs.push_back(Col(c.physical).AnyValue().Alias(c.physical));
@@ -5287,6 +5286,7 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
 
 ExprAst RewriteScalarsInExpr(PlannerState& st, Relation& rel, const ExprAst& expr,
                              const ExprAst* top_conjunct) {
+  detail::CheckStack(expr.ast_depth);
   if (expr.kind == ExprKind::ScalarSubquery) {
     const bool strict = top_conjunct && IsStrictNullRejectingConjunct(*top_conjunct, &expr);
     return DecorrelateOneScalar(st, rel, expr, strict);
@@ -5329,6 +5329,7 @@ ExprAst DecorrelateScalarSubqueries(PlannerState& st, Relation& rel, const ExprA
 }
 
 ExprAst DecorrelatePredicate(PlannerState& st, Relation& rel, const ExprAst& pred, bool is_top_level_filter) {
+  detail::CheckStack();
   if (!ContainsSubquery(pred)) return pred;
   if (!is_top_level_filter) {
     return RewriteScalarsInExpr(st, rel, pred, nullptr);

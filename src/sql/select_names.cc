@@ -67,6 +67,7 @@ struct AliasRewriter {
 
   // A nested subquery has its own scope and is not entered; its probe is.
   bool Rewrite(ExprAst& ast, bool in_aggregate = false) {
+    detail::CheckStack(ast.ast_depth);
     if (IsUnqualifiedName(ast)) {
       const auto folded = detail::FoldAscii(ast.text);
       if (HasName(input, folded) && (in_aggregate || !grouped || grouped(ast))) return false;

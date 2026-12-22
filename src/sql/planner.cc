@@ -339,7 +339,7 @@ Relation PlanValues(PlannerState& st, const std::vector<std::vector<ExprAst>>& r
                         std::move(col_untyped_params)});
   }
 
-  std::optional<Query> acc;
+  std::vector<Query> parts;
   for (size_t r = 0; r < bound_rows.size(); ++r) {
     std::vector<Expr> proj;
     proj.reserve(ncols);
@@ -352,10 +352,9 @@ Relation PlanValues(PlannerState& st, const std::vector<std::vector<ExprAst>>& r
         proj.push_back(std::move(cv.expr).Alias(phys_names[c]));
       }
     }
-    Query rq = one_row.Select(std::move(proj));
-    acc = acc ? acc->UnionAll(std::move(rq)) : std::move(rq);
+    parts.push_back(one_row.Select(std::move(proj)));
   }
-  return {std::move(*acc), std::move(out_cols)};
+  return {detail::UnionAllInOrder(parts), std::move(out_cols)};
 }
 
 // The declared primary key of a table, as a dependency over this reference's columns.
@@ -1074,6 +1073,7 @@ Relation PlanOuterOrUsingJoin(PlannerState& st, const TableRefAst& ref) {
 }
 
 Relation PlanSingleTableRef(PlannerState& st, const TableRefAst& ref) {
+  detail::CheckStack(ref.ast_depth);
   switch (ref.kind) {
     case TableRefKind::Table: {
       if (!ref.rewrite_source) return ResolveNamedTable(st, ref);
@@ -2025,6 +2025,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       named_windows.emplace(key, merge_window(nw.spec));
     }
     auto resolve_window_refs = [&](auto& self, const ExprAst& ast) -> ExprAst {
+      detail::CheckStack(ast.ast_depth);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return ast;
       if (ast.kind == ExprKind::InSubquery) {
         ExprAst out = ast;
@@ -2301,6 +2302,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
 
     // Decorrelate subqueries inside aggregate arguments or FILTER clauses before grouping.
     auto decorrelate_agg_args = [&](auto& self, ExprAst& ast) -> void {
+      detail::CheckStack(ast.ast_depth);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return;
       if (IsAggregateCall(ast)) {
         for (auto& a : ast.args) {
@@ -2358,6 +2360,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
     // Collect GROUPING(...) calls when grouping sets are present.
     if (has_grouping_sets) {
       auto collect_grouping = [&](auto& self, const ExprAst& ast) -> void {
+        detail::CheckStack(ast.ast_depth);
         if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists || ast.kind == ExprKind::InSubquery) {
           return;
         }
@@ -2451,7 +2454,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       if (need_dummy) {
         post_cols.push_back({"", "", dummy_cnt, detail::FoldAscii(dummy_cnt), dummy_cnt, Type::Int64, false, true});
       }
-      std::optional<Query> combined;
+      std::vector<Query> branches;
       for (size_t s = 0; s < grouping_set_key_indices.size(); ++s) {
         std::vector<bool> in_set(resolved_group_by.size(), false);
         for (size_t idx : grouping_set_key_indices[s]) in_set[idx] = true;
@@ -2482,10 +2485,9 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
           proj.push_back(Lit(mask).Alias(gc.physical));
         }
         if (need_dummy) proj.push_back(Col(dummy_cnt));
-        branch = branch.Select(std::move(proj));
-        combined = combined ? combined->UnionAll(std::move(branch)) : std::move(branch);
+        branches.push_back(branch.Select(std::move(proj)));
       }
-      rel.query = std::move(*combined);
+      rel.query = detail::UnionAllInOrder(branches);
     } else if (auto below = GroupBelowOuterJoin(rel, genv)) {
       rel.query = std::move(*below);
     } else if (auto below = GroupBelowKeyJoins(st, rel, resolved_group_by, genv,
@@ -2520,6 +2522,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
     // directly to their physical columns in `rel.columns`! This makes post-agg decorrelation (e.g. TPC-H Q11!)
     // and window functions over aggregates completely seamless!
     auto rewrite_post_agg = [&](auto& self, const ExprAst& ast) -> ExprAst {
+      detail::CheckStack(ast.ast_depth);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) {
         return ast;
       }
@@ -2708,6 +2711,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
   std::vector<WindowBinding> windows;
   size_t materialized_windows = 0;
   auto materialize_probe_windows = [&](auto& self, ExprAst& ast, bool in_probe) -> void {
+    detail::CheckStack(ast.ast_depth);
     if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return;
     if (ast.kind == ExprKind::InSubquery || ast.kind == ExprKind::QuantifiedSubquery) {
       if (!ast.args.empty()) self(self, ast.args[0], true);
@@ -2809,6 +2813,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       qualify_expr = std::move(qb.expr);
     } else {
       auto extract_qualify_windows = [&](auto& self, const ExprAst& ast) -> ExprAst {
+        detail::CheckStack(ast.ast_depth);
         if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return ast;
         if (ast.kind == ExprKind::InSubquery) {
           ExprAst out = ast;
@@ -3138,6 +3143,7 @@ Relation PlanSetOp(PlannerState& st, const SetOpAst& op,
 }  // namespace
 
 Relation PlanQuery(PlannerState& st, const QueryAst& ast, const Relation* aggregate_parent) {
+  detail::CheckStack(ast.ast_depth);
   // Bind CTEs once and push onto CTE scope stack (so multiple references share the same Query node!).
   std::vector<CteEntry> frame;
   if (!ast.ctes.empty()) {

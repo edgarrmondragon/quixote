@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "sql/ast.h"
+#include "stack_guard.h"
 #include "sql/catalog.h"
 #include "sql/types.h"
 #include "quixote/error.h"
@@ -17,6 +18,7 @@ constexpr size_t kMaxParseDepth = 128;
 // Left-deep operator chains (a OR b OR ...) build ASTs as deep as the chain, which the
 // binder walks recursively. Matches DuckDB's default max_expression_depth.
 constexpr size_t kMaxChainLength = 1000;
+constexpr size_t kMaxNestedTerms = 32;
 // kMaxAstDepth also stops composed parenthesized chains from multiplying depth past
 // stack limits during copy/bind/destroy.
 static_assert(kMaxAstDepth == kMaxChainLength + 1);
@@ -278,7 +280,8 @@ class Parser {
     size_t& d;
     Position pos;
     DepthGuard(size_t& depth, Position p) : d(depth), pos(p) {
-      if (++d > kMaxParseDepth) Fail(pos, "SQL nesting depth exceeds limit");
+      if (++d > kMaxParseDepth || detail::StackLeft() < detail::kStackReserve)
+        Fail(pos, "SQL nesting depth exceeds limit");
     }
     ~DepthGuard() { --d; }
   };
@@ -300,7 +303,7 @@ class Parser {
       }
     }
     const uint64_t next = static_cast<uint64_t>(child) + 1 + extra;
-    if (next > kMaxAstDepth) Fail(e.pos, "SQL expression exceeds the depth limit");
+    if (next > detail::DepthLimit(kMaxAstDepth)) Fail(e.pos, "SQL expression exceeds the depth limit");
     e.ast_depth = static_cast<uint32_t>(next);
   }
 
@@ -309,13 +312,13 @@ class Parser {
     if (j.left) child = std::max(child, j.left->ast_depth);
     if (j.right) child = std::max(child, j.right->ast_depth);
     const uint64_t next = static_cast<uint64_t>(child) + 1;
-    if (next > kMaxAstDepth) Fail(j.pos, "SQL join chain exceeds the depth limit");
+    if (next > detail::DepthLimit(kMaxAstDepth)) Fail(j.pos, "SQL join chain exceeds the depth limit");
     j.ast_depth = static_cast<uint32_t>(next);
   }
 
   void FinalizeQuery(QueryAst& q, uint32_t left_depth, uint32_t right_depth) {
     const uint64_t next = static_cast<uint64_t>(std::max(left_depth, right_depth)) + 1;
-    if (next > kMaxAstDepth) Fail(q.pos, "SQL set operation chain exceeds the depth limit");
+    if (next > detail::DepthLimit(kMaxAstDepth)) Fail(q.pos, "SQL set operation chain exceeds the depth limit");
     q.ast_depth = static_cast<uint32_t>(next);
   }
 
@@ -1409,38 +1412,31 @@ class Parser {
   // Expressions (Pratt precedence climbing)
   ExprAst ParseExpr() { return ParseOr(); }
 
-  ExprAst ParseOr() {
-    auto left = ParseAnd();
-    size_t links = 0;
-    while (MatchKw("or")) {
-      CountChain(links, Peek().pos);
-      const Position p = Peek().pos;
-      ExprAst e;
-      e.kind = ExprKind::Binary;
-      e.pos = p;
-      e.text = "or";
-      SetArgs(e, std::move(left), ParseAnd());
-      FinalizeExpr(e);
-      left = std::move(e);
-    }
-    return left;
-  }
+  ExprAst ParseOr() { return ParseTerms("or", &Parser::ParseAnd); }
+  ExprAst ParseAnd() { return ParseTerms("and", &Parser::ParseNot); }
 
-  ExprAst ParseAnd() {
-    auto left = ParseNot();
-    size_t links = 0;
-    while (MatchKw("and")) {
-      CountChain(links, Peek().pos);
+  ExprAst ParseTerms(const char* op, ExprAst (Parser::*parse_term)()) {
+    auto left = (this->*parse_term)();
+    // A chain nests to the left. Tools write filters with thousands of terms, so a long one
+    // is balanced instead.
+    std::vector<ExprAst> more;
+    for (size_t links = 0; MatchKw(op); ++links) {
       const Position p = Peek().pos;
+      auto right = (this->*parse_term)();
+      if (links == kMaxNestedTerms) more.push_back(std::move(left));
+      if (links >= kMaxNestedTerms) {
+        more.push_back(std::move(right));
+        continue;
+      }
       ExprAst e;
       e.kind = ExprKind::Binary;
       e.pos = p;
-      e.text = "and";
-      SetArgs(e, std::move(left), ParseNot());
+      e.text = op;
+      SetArgs(e, std::move(left), std::move(right));
       FinalizeExpr(e);
       left = std::move(e);
     }
-    return left;
+    return more.empty() ? std::move(left) : CombineTerms(op, std::move(more));
   }
 
   ExprAst ParseNot() {
@@ -2365,6 +2361,23 @@ class Parser {
 };
 
 }  // namespace
+
+ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms) {
+  auto combine = [&](auto& self, size_t begin, size_t end) -> ExprAst {
+    if (end - begin == 1) return std::move(terms[begin]);
+    const size_t middle = terms.size() <= kMaxNestedTerms ? end - 1 : begin + (end - begin) / 2;
+    ExprAst e;
+    e.kind = ExprKind::Binary;
+    e.pos = terms[middle].pos;
+    e.text = op;
+    e.args.reserve(2);
+    e.args.push_back(self(self, begin, middle));
+    e.args.push_back(self(self, middle, end));
+    e.ast_depth = std::max(e.args[0].ast_depth, e.args[1].ast_depth) + 1;
+    return e;
+  };
+  return combine(combine, 0, terms.size());
+}
 
 StatementAst ParseStatement(std::string_view sql) {
   Parser parser(sql, Tokenize(sql));

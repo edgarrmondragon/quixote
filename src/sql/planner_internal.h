@@ -13,6 +13,7 @@
 #include "sql/ast.h"
 #include "sql/catalog.h"
 #include "sql/types.h"
+#include "stack_guard.h"
 
 namespace quixote::detail {
 class ScanPlan;
@@ -71,9 +72,9 @@ struct Relation {
   // The inner join that produced `query`, when it looked each row of one input
   // up by a key of the other. Whoever reads it must check `query` is still that
   // join's output: a filter or a column added afterwards is not part of it.
-  std::shared_ptr<const KeyJoin> key_join;
+  detail::TreePtr<const KeyJoin> key_join;
   // A left or right equijoin whose preserved input has a declared key.
-  std::shared_ptr<const OuterJoin> outer_join;
+  detail::TreePtr<const OuterJoin> outer_join;
   // The table or registered query this relation reads, when it was built by
   // reading one. Use `ReadsWholeSource` to ask whether it is still only that.
   std::shared_ptr<const SourceRead> source;

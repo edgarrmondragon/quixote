@@ -46,7 +46,7 @@ struct QueryData {
   SessionBinding binding;
   std::shared_ptr<Input> input;
   std::shared_ptr<const BoundPlan> plan;
-  std::shared_ptr<const QueryData> left, right;
+  TreePtr<const QueryData> left, right;
   using BindUnary = std::function<BoundPlan(const BoundPlan&)>;
   BindUnary bind;
   static std::shared_ptr<QueryData> Derive(std::shared_ptr<const QueryData> parent, BindUnary bind);

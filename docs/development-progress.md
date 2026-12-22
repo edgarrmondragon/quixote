@@ -825,6 +825,16 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
   mean what they do in DuckDB and the third raises an error. Each of the 502
   words in DuckDB 2.0.1's `duckdb_keywords()` was tried as a bare column and
   table alias; every other difference is a word that one engine rejects.
+- Deeply nested SQL no longer overflows the stack. With a Clang build on a
+  512 KiB thread, `k + 1 + 1 ...` crashed at 21 terms, because one function that
+  calls itself took 22 KiB. It now runs to about 340 terms and then raises an
+  error. Fifty kinds of deep statement, each at about 60 sizes, ran or raised an
+  error on stacks of 512 KiB, 1 MiB and 8 MiB with GCC and Clang builds. Chains of
+  `AND` and `OR`, `concat` arguments, rows of `VALUES` and grouping sets are built
+  as balanced trees. On two threads, 3,000 rows of `VALUES` with a function call
+  went from 2.6 s to 0.16 s, and a `CUBE` of ten columns from 0.74 s to 0.10 s.
+  Limitation: a stack that the system does not know, such as a fiber's, is not
+  checked.
 - DuckDB's unmodified TPC-H Q01 through Q22 SQL matches DuckDB 2.0.1 names,
   Arrow types, decimal scales, rows and order at SF 0.01
   (`tests/tools/test_tpch_sql.py`) and was checked once at SF 1 on Linux x86-64.

@@ -33,6 +33,7 @@ bool CannotFail(const BoundExpr& e) {
 // boolean expression is evaluated whole, on its original input, so that a
 // failure in either arm is still raised.
 bool DecidedByArm(const BoundExpr& e) {
+  CheckStack();
   if (e.op == Op::And || e.op == Op::Or) return DecidedByArm(*e.left) && DecidedByArm(*e.right);
   return CannotFail(e);
 }
@@ -66,6 +67,7 @@ std::optional<size_t> SelectCompound(const BoundExpr& expr, std::span<const Colu
 // every row of the batch: `rows` holds nothing yet and `active` is `count`.
 uint64_t Narrow(KernelScratch& scratch, const BoundExpr& predicate, std::span<const Column> input,
                 uint64_t begin, uint64_t count, uint32_t* rows, uint64_t active, bool all) {
+  CheckStack();
   if (predicate.op == Op::Equal || predicate.op == Op::NotEqual) {
     auto* field = predicate.left.get();
     auto* literal = predicate.right.get();
