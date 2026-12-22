@@ -4,6 +4,13 @@ We run each query once before we time it, so that every engine starts warm.
 `clickhouse-local` 26.11.1 then ran Q9 of TPC-H SF 100 with another plan than the
 first time, and on a laptop that plan took twelve times as long. We wanted to know why.
 
+**ClickHouse 26.12.2 no longer shows this.** The later runs of Q9 now take 2.0 s with the
+remembered sizes and 2.2 s without (64 threads on the server below), where 26.11.1 took
+6.7 s and 4.1 s. On a mini-PC with 28 GB they take 21 to 25 s, down from 136 to 142 s.
+Over all 22 queries the remembered sizes now help: 30.1 s, against 31.5 s without. So we
+run 26.12.2 with its defaults. The measurements are in `26.12.2/`. Everything below is
+about 26.11.1.
+
 ## What we saw
 
 Q9 three times in one process, 18 threads, defaults except that the query condition
