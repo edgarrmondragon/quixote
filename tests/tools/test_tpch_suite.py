@@ -105,12 +105,17 @@ def test_a_runner_holds_the_shared_machine_only_while_queries_run(tmp_path: Path
 
 def test_a_turn_starts_only_on_a_quiet_machine(tmp_path: Path, monkeypatch):
     lock = tmp_path / "machine.lock"
-    load, waiting = iter((9.0, 0.6, 0.5)), []
-    monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: next(load))
+    waiting = []
     monkeypatch.setattr(cpus.time, "sleep", lambda _s: waiting.append(_held(lock)))
-    with _taken(lock) as file, cpus.Turns(file, limit=0.5).query():
-        assert _held(lock)
-    assert waiting == [False, False]  # Others may run while we wait.
+    # The end of the engine before us costs a few seconds, and not our place in the queue. Others may
+    # run while we wait for longer than that.
+    for busy_seconds, waits in ((2, []), (6, [False]), (11, [False, False])):
+        waiting.clear()
+        load = iter([9.0] * busy_seconds + [0.5])
+        monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: next(load))
+        with _taken(lock) as file, cpus.Turns(file, limit=0.5).query():
+            assert _held(lock)
+        assert waiting == waits
 
     monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: 9.0)
     with _taken(lock) as file, pytest.raises(RuntimeError, match="keep 9.0 of the benchmark's CPUs busy"):
