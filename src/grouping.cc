@@ -831,13 +831,6 @@ void GroupState::CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_wi
   }
 }
 
-// COUNT(x) of distinct tuples skips those with a null in place of x. COUNT(*)
-// takes them all.
-size_t CountedKey(const BoundPlan& count) {
-  const auto& value = *count.values.front();
-  return value.op == Op::Count ? value.left->column : SIZE_MAX;
-}
-
 void GroupState::CountPrefixes(const GroupState& distinct, size_t begin, size_t end) {
   const auto counted = CountedKey(plan);
   for (size_t id = begin; id < end; ++id) {
@@ -1336,6 +1329,13 @@ void GroupState::AddDecimals(size_t aggregate, const Vector& v, std::span<const 
       throw EngineError(ErrorCode::Invalid, "decimal sum row count overflow");
     Decimal(ids[i], aggregate).Add(ReadLane(v, i));
   }
+}
+
+// COUNT(x) of distinct tuples skips those with a null in place of x. COUNT(*)
+// takes them all.
+size_t CountedKey(const BoundPlan& count) {
+  const auto& value = *count.values.front();
+  return value.op == Op::Count ? value.left->column : SIZE_MAX;
 }
 
 // Strings hash by their text, so that contexts with other intern IDs agree.

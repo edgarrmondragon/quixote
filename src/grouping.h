@@ -270,7 +270,6 @@ class GroupState {
   void CountPrefixes(const GroupState& distinct, size_t begin, size_t end);
   // After CountPrefixes of some tuples: how many prefixes all of them may have.
   uint64_t EstimatePrefixes() const;
-  uint32_t PartitionHash(std::span<const int64_t> keys, std::span<const uint8_t> valid) const;
   bool AccumulateNarrowSum(std::span<const Column>, uint64_t begin, uint64_t count, bool filtered);
   void ExpandOrderedSums();
   void PruneOrderedRange(size_t begin, const SumFilter&);
@@ -301,6 +300,7 @@ class GroupState {
   bool MapBytePairs(std::span<const Column>, uint64_t begin, uint64_t count, Selection);
 #endif
   using Buckets = std::pmr::vector<std::pmr::vector<uint32_t>>;
+  uint32_t PartitionHash(std::span<const int64_t> keys, std::span<const uint8_t> valid) const;
   // Rows whose first `prefix` keys agree go to one bucket, unless the hash of
   // those keys is in `heavy`: then all of their keys decide.
   void Partition(std::size_t begin, std::size_t count, Buckets&, size_t prefix = 0,

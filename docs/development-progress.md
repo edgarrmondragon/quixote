@@ -323,7 +323,8 @@ and, in part, a build with lower thresholds. The final code had no wrong count.
 Tried and dropped:
 
 - No partitions at all for these counts, only the merge at the end of input. Q13
-  at 8 threads took 23% longer and 70% more memory.
+  at 8 threads held 70% more memory. It took 23% longer in a quick test on
+  another, busier machine.
 - The general merge for pairs that were not packed. It held every pair twice, and
   four of the random queries no longer fitted in 24 MiB.
 - Counting in every partition. In Q13 most phrases occur once, so it saved the
