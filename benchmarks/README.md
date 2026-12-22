@@ -9,9 +9,9 @@ their settings, what each keeps in memory between queries and a link to its
 documentation. One rule holds for all engines: defaults, unless another setting makes
 the engine faster over a whole suite, and never the result of an earlier query.
 Quixote follows it too, so a suite gives it the memory limits and I/O threads of a
-program that sets none. Unless `--engines` says otherwise, the suites run one configuration per engine.
-A chart shows one configuration of an engine and names its settings. If a directory
-holds more, choose with `--exclude-engine`.
+program that sets none. Unless `--engines` says otherwise, the suites run one
+configuration per engine. A chart shows one configuration of an engine and names its
+settings. If a directory holds more, choose with `--exclude-engine`.
 
 Before a sweep that we publish, we choose a day. Every engine runs in the newest
 stable release that was out by then, and none changes until the sweep is complete.
@@ -33,6 +33,13 @@ refuses to compare different versions. The one that counts is inside the Python 
 cargo install datafusion-cli --version 56.0.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
+
+If the check fails, find out whether our script is the cause. `bench_client.py --plain`
+runs the same queries through the engine's Python package with nothing of ours
+(`plain_datafusion.py`). If that takes as long as our script, the package is slower than
+the client by itself. Such an engine gets an entry in `EXPLAINED` in `bench_client.py`
+with the numbers and a limit of its own. The entry ends with the version. The usual
+limit stays, because an alarm is a reason to look.
 
 With `--count-reads` a suite also runs each engine once under `strace`, untimed,
 and records how often one query opens a file and reads its footer. That works for

@@ -369,11 +369,12 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
             run_engine(cmd, {**runner_environment(), **turn_env}, None, lock_fd)
         raw = out.read_bytes()
-        checks[engine] = {**bench_client.compare(json.loads(ours.read_text()), json.loads(raw)),
+        checks[engine] = {**bench_client.compare(benchmark, json.loads(ours.read_text()), json.loads(raw)),
                           "command": cmd, "script_sha256": digest,
                           "result": f"clients/{out.name}", "sha256": hashlib.sha256(raw).hexdigest()}
         save()
-        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client", flush=True)
+        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client"
+              + (f"; {checks[engine]['explained']}" if "explained" in checks[engine] else ""), flush=True)
     return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
 
 
