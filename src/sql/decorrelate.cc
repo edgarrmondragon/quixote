@@ -1962,8 +1962,6 @@ BoundVal BindExpr(PlannerState& st, const ExprAst& ast, const std::vector<Column
   return FoldConstantVal(st, std::move(val));
 }
 
-namespace {
-
 Expr FoldBalanced(std::vector<Expr> terms, Expr (Expr::*join)(Expr) const) {
   auto build = [&](auto& self, size_t lo, size_t hi) -> Expr {
     if (lo + 1 == hi) return std::move(terms[lo]);
@@ -1974,6 +1972,8 @@ Expr FoldBalanced(std::vector<Expr> terms, Expr (Expr::*join)(Expr) const) {
   };
   return build(build, 0, terms.size());
 }
+
+namespace {
 
 BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<ColumnRef>& cols,
                       GroupEnv* group_env, std::vector<WindowBinding>* windows,

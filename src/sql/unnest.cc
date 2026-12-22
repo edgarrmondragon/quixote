@@ -498,7 +498,7 @@ Relation JoinKeyedTable(PlannerState& st, const TableRefAst& join, const Relatio
     c.nullable = c.nullable || outer;
     columns.push_back(std::move(c));
   }
-  std::optional<Expr> condition;
+  std::vector<Expr> conditions;
   if (join.on) {
     for (auto& p : Conjuncts(*join.on)) {
       if (!outer) {
@@ -506,9 +506,11 @@ Relation JoinKeyedTable(PlannerState& st, const TableRefAst& join, const Relatio
         continue;
       }
       auto bound = CoerceTo(st, BindExpr(st, p, columns, nullptr, nullptr, Type::Boolean), Type::Boolean, p.pos);
-      condition = condition ? condition->And(std::move(bound.expr)) : std::move(bound.expr);
+      conditions.push_back(std::move(bound.expr));
     }
   }
+  std::optional<Expr> condition;
+  if (!conditions.empty()) condition = FoldBalanced(std::move(conditions), &Expr::And);
   const auto type = outer ? JoinType::Left : JoinType::Inner;
   const bool flip = !st.inferred_params && (!condition || IsNonThrowingBound(columns, *condition)) &&
                     EstimateCardinality(left.query) < EstimateCardinality(right.query);

@@ -91,6 +91,8 @@ const std::vector<Form>& Forms() {
       {"lateral", [](size_t n) { return "SELECT z.k FROM t a, LATERAL (SELECT a.k" + Repeat(" + 1", n) + " AS k) z"; }, 100},
       {"lateral after joins", [](size_t n) { return "SELECT z.k FROM t a" + Join(n, "", [](size_t i) { const auto x = "a" + std::to_string(i); return " LEFT JOIN t " + x + " ON a.k = " + x + ".k"; }) + ", LATERAL (SELECT b.k FROM t b WHERE b.k < a.k) z"; }, 20, 100},
       {"correlated comparison", [](size_t n) { return "SELECT k FROM t a WHERE a.k > (SELECT min(b.k) FROM t b WHERE b.k <> a.k" + Repeat(" + 1", n) + ")"; }, 100},
+      {"conditions of an outer join", [](size_t n) { return "SELECT a.k FROM t a LEFT JOIN t b ON a.k < b.k" + Join(n, "", [](size_t i) { return " AND a.k + b.k <> " + std::to_string(i + 9); }); }, 1500},
+      {"ordered aggregates", [](size_t n) { return "SELECT list(k ORDER BY k" + Repeat(" + 1", n) + ") FILTER (WHERE k" + Repeat(" + 1", n) + " > 0), median(k" + Repeat(" + 1", n) + ") FROM t"; }, 100},
       {"derived tables", [](size_t n) { return "SELECT k FROM " + Repeat("(SELECT k FROM ", n) + "t" + Repeat(") q", n); }, 20},
       {"union all", [](size_t n) { return Join(n + 1, " UNION ALL ", [](size_t) { return "SELECT k FROM t"; }); }, 100, 450},
       {"left join", [](size_t n) { return "SELECT count(*) FROM t a" + Join(n, "", [](size_t i) { const auto x = "a" + std::to_string(i); return " LEFT JOIN t " + x + " ON a.k = " + x + ".k"; }); }, 40, 200},
@@ -130,7 +132,7 @@ class Mixed {
     const auto joins = [&](size_t n) {
       return Join(n, "", [](size_t i) { const auto x = "a" + std::to_string(i); return " LEFT JOIN t " + x + " ON a.k = " + x + ".k"; });
     };
-    switch (Pick(17)) {
+    switch (Pick(20)) {
       case 0: return query() + Repeat(" UNION ALL SELECT 1", Size(400));
       case 1: return Repeat("SELECT 1 AS k UNION ALL ", Size(200)) + query();
       case 2: return query() + Repeat(" EXCEPT SELECT 9", Size(200));
@@ -152,7 +154,12 @@ class Mixed {
         return "SELECT z.k FROM t a" + joins(Size(60)) + ", LATERAL (SELECT q.k + a.k AS k FROM " + query() + " q WHERE q.k >= a.k" +
                Repeat(" + 1", Size()) + " LIMIT 1) z";
       case 14: return "SELECT k FROM t a WHERE a.k" + Repeat(" + 1", Size()) + " > (SELECT min(q.k) FROM " + query() + " q WHERE q.k <> a.k)";
-      case 15: return "SELECT max(" + number() + ") OVER (PARTITION BY k ORDER BY " + Number(0) + ") AS k FROM t";
+      case 15: return "SELECT a.k FROM " + query() + " a LEFT JOIN " + query() + " b ON a.k" + Repeat(" + 1", Size()) + " < b.k" + Repeat(" AND a.k <> 9", Size(300));
+      case 16: return "SELECT k FROM " + query() + " a NATURAL JOIN " + query() + " b WHERE " + logic();
+      case 17:
+        return "SELECT length(string_agg('x', ',' ORDER BY " + number() + ") FILTER (WHERE " + Logic(0) + ")) + median(" + number() +
+               ")::BIGINT + quantile_disc(k, 0.5) AS k FROM t GROUP BY " + Number(0);
+      case 18: return "SELECT max(" + number() + ") OVER (PARTITION BY k ORDER BY " + Number(0) + ") AS k FROM t";
       default: return "SELECT k FROM (VALUES (1" + Repeat(" + 1", Size()) + "), (2)) v(k) WHERE " + logic();
     }
   }

@@ -333,6 +333,8 @@ BoundVal BindExpr(PlannerState& st, const ExprAst& ast, const std::vector<Column
                   std::optional<Type> expected_type = std::nullopt);
 BoundVal DefaultUntypedNull(PlannerState& st, BoundVal val, Type fallback);
 bool IsPureUntypedNullExpr(const Expr& expr);
+// Joins the terms of a long AND, OR or concatenation into a tree of little depth.
+Expr FoldBalanced(std::vector<Expr> terms, Expr (Expr::*join)(Expr) const);
 void AppendUniqueParam(std::vector<size_t>& out, size_t idx);
 void CollectUntypedParams(const BoundVal& val, std::vector<size_t>& out);
 void RecordParamTypeIndices(PlannerState& st, const std::vector<size_t>& indices, Type target);

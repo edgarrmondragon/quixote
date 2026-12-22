@@ -658,11 +658,13 @@ Relation ExecuteInnerJoinPair(PlannerState& st, Relation left, Relation right,
   std::vector<ColumnRef> combined = left.columns;
   combined.insert(combined.end(), right.columns.begin(), right.columns.end());
 
-  std::optional<Expr> res_expr;
+  std::vector<Expr> res_terms;
   for (const auto& r : residuals) {
     auto rb = CoerceTo(st, BindExpr(st, r, combined, nullptr, nullptr, Type::Boolean), Type::Boolean, r.pos);
-    res_expr = res_expr ? res_expr->And(std::move(rb.expr)) : std::move(rb.expr);
+    res_terms.push_back(std::move(rb.expr));
   }
+  std::optional<Expr> res_expr;
+  if (!res_terms.empty()) res_expr = FoldBalanced(std::move(res_terms), &Expr::And);
 
   Query joined = left_keys.empty()
                      ? left.query.Join(right.query, {}, {}, JoinType::Cross, res_expr)
@@ -1062,11 +1064,13 @@ Relation PlanOuterOrUsingJoin(PlannerState& st, const TableRefAst& ref) {
   for (auto c : left.columns) { if (left_nulls) c.nullable = true; combined.push_back(std::move(c)); }
   for (auto c : right.columns) { if (right_nulls) c.nullable = true; combined.push_back(std::move(c)); }
 
-  std::optional<Expr> res_expr;
+  std::vector<Expr> res_terms;
   for (const auto& r : residuals) {
     auto rb = CoerceTo(st, BindExpr(st, r, combined, nullptr, nullptr, Type::Boolean), Type::Boolean, r.pos);
-    res_expr = res_expr ? res_expr->And(std::move(rb.expr)) : std::move(rb.expr);
+    res_terms.push_back(std::move(rb.expr));
   }
+  std::optional<Expr> res_expr;
+  if (!res_terms.empty()) res_expr = FoldBalanced(std::move(res_terms), &Expr::And);
   if (eqs.empty() && !res_expr) res_expr = Lit(true);
 
   // Without keys, an outer join tests each pair once in either order, so an error in the condition

@@ -1563,6 +1563,7 @@ BoundPlan BindFilter(const BoundPlan& input, const Expr& predicate) {
 namespace {
 bool ReadsCollected(const Expr& expr) {
   const auto visit = [](auto& self, const ExprNode& node) -> bool {
+    CheckStack();
     return ReadsCollected(node.op) || (node.left && self(self, *node.left)) || (node.right && self(self, *node.right)) ||
            (node.otherwise && self(self, *node.otherwise)) || std::ranges::any_of(node.fields, [&](const auto& field) {
              return self(self, ExprAccess::Get(field.second));
