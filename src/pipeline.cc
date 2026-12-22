@@ -933,7 +933,10 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         output_->Notify();
         return InvokeResult::Finished;
       }
-      if (!plan_->aggregate) {
+      // A context that has not taken a batch yet may miss this. It is then the
+      // same as before the first batch, and its slot is free.
+      const bool pass = PassesGroups();
+      if (!plan_->aggregate || pass) {
         std::lock_guard output_lock(output_->mutex);
         // A later row group may finish its first page before the preceding
         // group. Allow one more filtered batch per context in a staged scan.
@@ -968,6 +971,15 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
           return InvokeResult::Waiting;
         }
         if (!plan_->aggregate) ordered_.Reserve(slot, next_ordinal_++, 1);
+        else if (PassesGroups()) {
+          position_ = work->input.num_rows();
+          remaining -= std::min<uint64_t>(remaining, position_);
+          ordered_.Reserve(index, next_ordinal_++, 1);
+          ordered_.Publish(index, std::move(work->input));
+          DrainOrdered();
+          query.Wake();
+          return InvokeResult::Ready;
+        }
       }
       ++active_;
     }
@@ -1327,7 +1339,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
           // The partitions group rows by the stored plan, which shows a distinct aggregate
           // as its plain reduction, so a plan with distinct aggregates keeps its contexts.
           !has_distinct_ &&
-          !KeysComeOnce() &&
           // Tuples that fit a word are counted faster by a sort.
           groups_[index].state && groups_[index].state->PackedRows() <= groups_[index].state->size() / 2 &&
           RadixGroupState::Eligible(*plan_, groups_.size(), false, SumPredicate() != nullptr)) {
@@ -1941,23 +1952,20 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
   }
 #endif
 
-  // Whether each group key comes once in the whole input. Known once a batch came.
-  bool KeysComeOnce() const { return input_->channel && input_->channel->keys_once; }
-
-  // Hands out the groups of every state. No two states share a group.
-  void PublishDisjointGroups() {
-    for (size_t i = groups_.size(); i-- > 0;) {
-      if (groups_[i].state && groups_[i].state->size())
-        group_slices_.push_back({i, 0, groups_[i].state->size(), true});
-      else
-        groups_[i].Reset();
-    }
-    merge_target_ = 0;
-    merged_ = parallel_output_ = true;
+  // Whether the input rows are the groups of this stage, one for each key. Every
+  // context knows once it has taken a batch.
+  bool PassesGroups() const {
+    return plan_->aggregate && !choice_ && input_->channel && input_->channel->keys_once.load(std::memory_order_relaxed);
   }
 
   template<bool spillable>
   void PrepareMerge() {
+    if (PassesGroups()) {
+      // No context holds a group. The output ends once it has taken the last one.
+      merge_target_ = 0;
+      merged_ = parallel_output_ = true;
+      return;
+    }
     std::size_t largest = 0;
     for (std::size_t i = 1; i < groups_.size(); ++i)
       if (groups_[i].state->size() > groups_[largest].state->size()) largest = i;
@@ -2006,14 +2014,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       return;
     }
     for (auto& group : groups_) group.state->MaterializeDistinct();
-    if (KeysComeOnce()) {
-      for (auto& group : groups_) {
-        group.state->ExpandOrderedSums();
-        group.state->DropLookup();
-      }
-      PublishDisjointGroups();
-      return;
-    }
     if (!prefix_ && !appended && !has_distinct_ && (to_merge == 0 || (to_merge >= 32768 && PrepareOrderedGroups(to_merge)))) return;
     if (!prefix_ && !appended && !has_distinct_ && to_merge >= 32768 && PrepareRangeGroups(to_merge + destination.size())) return;
     uint64_t compact_expand_bytes = 0;
@@ -2063,7 +2063,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         while (i < sample.size() && sample[i] == sample[first]) ++i;
         if (i - first > 1 && (i - first) * rows > target_rows * sample.size()) heavy.push_back(sample[first]);
       }
-      output_->keys_once = heavy.empty();
+      output_->keys_once.store(heavy.empty(), std::memory_order_relaxed);
     } else if (to_merge >= 32768 || appended) {
 #if defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
       if (spillable && MergeExceedsHeadroom(to_merge + groups_[largest].state->size(), true, largest)) {
@@ -2265,9 +2265,17 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         local.scratch = KernelScratch(resource_.get());
         std::pmr::vector<uint32_t>(resource_.get()).swap(local.selection);
       }
+      for (size_t i = groups_.size(); i-- > 0;) {
+        if (groups_[i].state && groups_[i].state->size())
+          group_slices_.push_back({i, 0, groups_[i].state->size(), true});
+        else
+          groups_[i].Reset();
+      }
       radix_.reset();
       radix_active_.store(false, std::memory_order_release);
-      PublishDisjointGroups();
+      merge_target_ = 0;
+      merged_ = true;
+      parallel_output_ = true;
       lock.unlock();
       query.Wake();
     }
