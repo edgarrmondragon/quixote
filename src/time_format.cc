@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 
+#include "decimal.h"
 #include "quixote/error.h"
 #include "temporal.h"
 
@@ -18,7 +19,10 @@ constexpr int64_t kNanosPerSecond = 1'000'000'000;
 
 bool IsSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
-int64_t FloorModulo(int64_t value, int64_t divisor) { return value - FloorQuotient(value, divisor) * divisor; }
+int64_t FloorModulo(int64_t value, int64_t divisor) {
+  const int64_t rest = value % divisor;
+  return rest < 0 ? rest + divisor : rest;
+}
 
 void AppendNumber(std::pmr::string& out, int64_t value, int width) {
   char buf[24];
@@ -104,7 +108,7 @@ void TimeFormat::Format(int64_t value, const Type& type, std::pmr::string& out) 
   const int64_t per_second = type.is_date() ? 1000 : TicksPerSecond(type.unit());
   const int64_t per_day = date ? 1 : per_second * 86400;
   const int64_t days = FloorQuotient(value, per_day);
-  const int64_t ticks = value - days * per_day;
+  const int64_t ticks = FloorModulo(value, per_day);
   const int64_t second = date ? 0 : ticks / per_second;
   const int64_t nanos = date ? 0 : ticks % per_second * (kNanosPerSecond / per_second);
   const int64_t hour = second / 3600;
@@ -240,8 +244,10 @@ bool TimeFormat::Parse(std::string_view text, int64_t& out) const {
   }
   const int64_t seconds = days * 86400 + hour * 3600 + minute * 60 + second - offset;
   const int64_t per_second = parsed_type().unit() == TimeUnit::Nano ? kNanosPerSecond : 1'000'000;
-  return !__builtin_mul_overflow(seconds, per_second, &out) &&
-         !__builtin_add_overflow(out, nanos / (kNanosPerSecond / per_second), &out);
+  // The start of the lowest second is out of range when a fraction of it is not.
+  const Int128 ticks = Int128{seconds} * per_second + nanos / (kNanosPerSecond / per_second);
+  out = static_cast<int64_t>(ticks);
+  return ticks == out;
 }
 
 }  // namespace quixote::detail

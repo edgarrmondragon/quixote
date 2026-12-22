@@ -59,8 +59,8 @@ class DateFunctionBinder {
   static bool IsTemporal(const Type& type) { return type.is_date() || type.id() == TypeId::Timestamp; }
 
   // A date or timestamp. As for year() and its kind, a string literal is read as one.
-  BoundVal Temporal(size_t i, Type untyped) {
-    auto v = Argument(i, untyped);
+  BoundVal Temporal(size_t i, Type untyped) { return Temporal(i, Argument(i, untyped)); }
+  BoundVal Temporal(size_t i, BoundVal v) {
     if (v.literal_ast && v.literal_ast->kind == ExprKind::String)
       v = CoerceTo(st_, std::move(v), Type::TimestampUs(), ast_.args[i].pos);
     if (!IsTemporal(v.type)) Fail(ast_.args[i].pos, fn_ + " requires a DATE or TIMESTAMP", ErrorCode::Type);
@@ -85,8 +85,8 @@ class DateFunctionBinder {
   }
 
   // A format is read when the query is planned. Null when it is NULL.
-  std::optional<std::string> Format(size_t i) {
-    const auto v = Argument(i, Type::Utf8);
+  std::optional<std::string> Format(size_t i) { return Format(i, Argument(i, Type::Utf8)); }
+  std::optional<std::string> Format(size_t i, const BoundVal& v) {
     const auto& node = detail::ExprAccess::Get(v.expr);
     if (node.op == detail::Op::TypedNull) return std::nullopt;
     if (node.op != detail::Op::Literal || !v.type.is_text())
@@ -105,9 +105,11 @@ class DateFunctionBinder {
   BoundVal Strftime() {
     Arguments(2, "a date and a format");
     // SQLite puts the format first, and DuckDB takes either order.
-    const bool format_first = ast_.args[0].kind == ExprKind::String && ast_.args[1].kind != ExprKind::String;
-    const auto v = Temporal(format_first ? 1 : 0, Type::Date32);
-    const auto format = Format(format_first ? 0 : 1);
+    bool format_first = ast_.args[0].kind == ExprKind::String && ast_.args[1].kind != ExprKind::String;
+    auto second = Argument(1, format_first ? Type::Date32 : Type::Utf8);
+    format_first = format_first || IsTemporal(second.type);
+    const auto v = format_first ? Temporal(1, std::move(second)) : Temporal(0, Type::Date32);
+    const auto format = format_first ? Format(0) : Format(1, second);
     if (!format) return Value(LitNull(Type::Utf8), Type::Utf8);
     return Checked(format_first ? 0 : 1, [&] { return Value(v.expr.Strftime(*format), Type::Utf8); });
   }
@@ -184,7 +186,7 @@ class DateFunctionBinder {
     if (months < 0 || micros < 0 || months + micros == 0) Fail(width.pos, "time_bucket requires a positive interval");
     if (months > INT32_MAX || micros > INT64_MAX / 2) Fail(width.pos, "time_bucket interval is out of range");
 
-    const Type type = v.type.is_date() ? Type::Date32 : v.type;
+    Type type = v.type.is_date() ? Type::Date32 : v.type;
     const Expr value = v.type.is_date() ? AsDate(std::move(v)) : std::move(v.expr);
     // One of these units is what date_trunc computes, faster.
     for (const auto& [unit, size_months, size_micros] : kTruncated) {
@@ -197,6 +199,10 @@ class DateFunctionBinder {
       const auto origin = Lit(kJanuary2000);
       return Value((type.is_date() ? origin : origin.Cast(type)).DateAddInterval("month", Floor(index, static_cast<int64_t>(months))), type);
     }
+    // Whole seconds or milliseconds cannot hold the start of a bucket that is no multiple of them.
+    if (const auto unit = type.is_date() ? TimeUnit::Micro : type.unit();
+        (unit == TimeUnit::Second && micros % 1'000'000) || (unit == TimeUnit::Milli && micros % 1000))
+      type = Type::Timestamp(TimeUnit::Micro, type.timezone());
     const auto monday = kJanuary2000 + std::chrono::days{2};
     if (type.is_date() && micros % kDay == 0)
       return Value(Lit(monday).DateAddDays(Floor(value.DateDiffDays(Lit(monday)), static_cast<int64_t>(micros / kDay))), type);

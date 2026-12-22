@@ -78,6 +78,12 @@ def test_sql_strftime_forms(session, duck):
     same(session, duck, "strftime(TIMESTAMPTZ '2024-01-01 01:02:03+02', '%c %z %Z')", "(VALUES (1)) v(i)")
 
 
+def test_sql_strftime_takes_either_order(session, duck):
+    for call in ("strftime('%Y' || '-%m', d)", "strftime(d, '%Y' || '-%m')", "strftime(upper('%y'), ts)",
+                 "strftime('2024-01-02', '%Y')", "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')"):
+        same(session, duck, call)
+
+
 @pytest.mark.parametrize("text, spec", [
     ("2024-01-01", "%Y-%m-%d"), ("2024-1-5", "%Y-%m-%d"), ("20240105", "%Y%m%d"), ("240105", "%y%m%d"),
     ("12:30", "%H:%M"), ("5", "%d"), ("2024", "%Y"), ("123", "%Y"), ("2024 60", "%Y %j"), ("2024 60 5", "%Y %j %m"),
@@ -204,6 +210,20 @@ def test_sql_time_bucket(session, duck, width):
     same(session, duck, f"time_bucket(INTERVAL '{width}', TIMESTAMP '1999-12-30 05:00:00.123456')")
     got = pa.table(session.sql(f"SELECT time_bucket(INTERVAL '{width}', d) a, time_bucket('{width}', ts) b FROM t").collect())
     assert got.schema.types == [pa.date32(), pa.timestamp("us")]
+
+
+def test_sql_time_bucket_finer_than_the_timestamp(session, duck):
+    # Buckets of 1.5 s cannot be told apart in whole seconds.
+    seconds = [dt.datetime(1970, 1, 1, 0, 0, s) for s in range(4)] + [None]
+    for unit in ("s", "ms"):
+        table = pa.table({"u": pa.array(seconds, pa.timestamp(unit))})
+        session.register("coarse", table)
+        duck.register("coarse", table)
+        for width in ("1500 milliseconds", "700 microseconds", "2 seconds"):
+            sql = f"SELECT time_bucket(INTERVAL '{width}', u) FROM coarse"
+            got = pa.table(session.sql(sql).collect())[0]
+            assert got.to_pylist() == [row[0] for row in duck.execute(sql).fetchall()], (unit, width)
+        assert got.type == pa.timestamp(unit)  # whole seconds stay as they are
 
 
 @pytest.mark.parametrize("width", ["0 days", "-1 day", "1 month 1 day"])

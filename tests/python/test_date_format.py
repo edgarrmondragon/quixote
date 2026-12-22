@@ -37,6 +37,19 @@ def test_strptime_reads_what_strftime_wrote(session):
     assert pa.table(got.collect()).to_pydict() == {"t": stamps}
 
 
+def test_nanoseconds_at_the_ends_of_their_range(session):
+    lowest, highest = -(2**63) + 1, 2**63 - 1
+    table = pa.table({"ts": pa.array([lowest, highest, -1], pa.timestamp("ns"))})
+    query = session.from_arrow(table).select(qe.col("ts").strftime("%Y-%m-%d %H:%M:%S.%n").alias("s"))
+    assert pa.table(query.collect())["s"].to_pylist() == [
+        "1677-09-21 00:12:43.145224193", "2262-04-11 23:47:16.854775807", "1969-12-31 23:59:59.999999999"]
+    back = query.select(qe.col("s").strptime("%Y-%m-%d %H:%M:%S.%n").alias("ts"))
+    assert pa.table(back.collect())["ts"].cast(pa.int64()).to_pylist() == [lowest, highest, -1]
+    outside = session.from_arrow(pa.table({"s": ["1677-09-21 00:12:43.000000000", "2262-04-11 23:47:16.900000000"]}))
+    got = outside.select(qe.col("s").try_strptime("%Y-%m-%d %H:%M:%S.%n").alias("ts")).collect()
+    assert pa.table(got)["ts"].to_pylist() == [None, None]
+
+
 def test_strptime_error_names_the_format_and_try_strptime_returns_null(session):
     table = pa.table({"s": pa.array(["1/2/2024", "nope", None]), "keep": [True, False, True]})
     session.register("words", table)
