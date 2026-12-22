@@ -8,8 +8,8 @@ of them. Run it after a change to how the SQL planner looks up names:
     uv run --no-sync python scripts/compare_name_lookup.py             # all, about a minute
     uv run --no-sync python scripts/compare_name_lookup.py on --show 5
 
-It fails if a statement gives another answer than DuckDB without an error. Statements that only one of
-the two accepts are counted by their error.
+It fails if Quixote gives an answer that DuckDB does not give: other rows, or rows where DuckDB reports an
+error, unless that error is a known limit of DuckDB. Statements that Quixote refuses are only counted.
 """
 import argparse
 import collections
@@ -124,10 +124,25 @@ def on():
         "{x} > 1", "{x} = 2", "EXISTS (SELECT 1 FROM u WHERE u.q = {x})", "EXISTS (SELECT 1 FROM u WHERE u.q < {x})",
         "{x} IN (SELECT q FROM u)", "{lk}.k IN (SELECT u.k FROM u WHERE u.q <= {x})",
         "2 = (SELECT count(*) FROM u WHERE u.q <= {x})", "EXISTS (SELECT 1 FROM u GROUP BY k HAVING max(q + {x}) > 4)",
+        "{x} IS NOT NULL", "EXISTS (SELECT 1 FROM u WHERE u.k = {lk}.k AND {x} IS NOT NULL)",
     ]
     for layout, condition, name, words in joined("plrz", ["none", "int", "struct", "alias"], layouts, conditions, ["n", "n.f"]):
         condition = condition.format(x=name, **words)
         yield "SELECT count(*), sum({lk}.k * {rk}.k) FROM ".format(**words) + layout.format(on=condition, **words)
+
+
+def outer():
+    """A name in the ON of an outer, semi or anti join, where each condition can belong to one side."""
+    layouts = [
+        "{l} %s JOIN {r} ON {on} JOIN {z} ON {zk}.k = {lk}.k", "{l} %s JOIN {r} ON {on} CROSS JOIN {z}",
+        "{z} JOIN ({l} %s JOIN {r} ON {on}) ON {zk}.k = {lk}.k", "{l} %s JOIN {r} ON {lk}.k = {rk}.k AND {on}, {z}",
+    ]
+    layouts = [layout % join for layout in layouts for join in ("LEFT", "RIGHT", "FULL", "SEMI", "ANTI")]
+    conditions = ["{x} > 1", "{lk}.k = {x}", "{x} = {rk}.k", "{x} + {lk}.k > {rk}.k", "{x} IS NOT NULL",
+                  "({x} = 2 OR {x} = {rk}.k)"]
+    for layout, condition, name, words in joined("lrz", KINDS, layouts, conditions, ["n", "n.f", "n.k"]):
+        condition = condition.format(x=name, **words)
+        yield "SELECT count(*), sum({lk}.k) FROM ".format(**words) + layout.format(on=condition, **words)
 
 
 def clauses():
@@ -146,20 +161,25 @@ def clauses():
         "SELECT count(*), 1 FROM {tables} WHERE {x} IN (SELECT q FROM u)",
         "SELECT count(*), 1 FROM {tables} WHERE {x} > 1 OR {x} = {rk}.k",
         "SELECT count(*), 1 FROM {tables} WHERE coalesce({x}, 0) + 1 > {zk}.k",
+        "SELECT count(*), 1 FROM {tables} WHERE EXISTS (SELECT 1 FROM u AS n WHERE n.k = {lk}.k AND {x} IS NOT NULL)",
     ]
     for layout, statement, name, words in joined("lrz", KINDS, layouts, statements, ["n", "n.f", "n.k"]):
         yield statement.format(tables=layout.format(**words), x=name, **words)
 
 
 FAMILIES = {"having": (having, lambda: ALIAS_TABLES), "qualify": (qualify, lambda: ALIAS_TABLES),
-            "on": (on, named_tables), "clauses": (clauses, named_tables)}
+            "on": (on, named_tables), "outer": (outer, named_tables), "clauses": (clauses, named_tables)}
+
+# Errors of DuckDB for statements that have a meaning. Quixote may answer these.
+GROUPED_ALIAS = "aliases cannot be used as part of an expression in the GROUP BY"
+DUCKDB_LIMITS = {"having": (GROUPED_ALIAS, "Referenced column x not found in FROM clause"), "qualify": (GROUPED_ALIAS,)}
 
 
-def answer(run):
+def answer(run, refusals):
     """The sorted rows, or the error without the names and positions in it."""
     try:
         rows = run()
-    except Exception as error:
+    except refusals as error:
         text = re.sub(r"^SQL error at line \d+, column \d+: ", "", str(error).split("\n")[0])
         return re.sub(r"""(["'])[\w.]+\1""", "x", text)[:110]
     number = lambda x: float(x) if isinstance(x, (int, decimal.Decimal)) else x
@@ -172,27 +192,33 @@ def classify(duckdb, quixote):
     return "only Quixote answers" if isinstance(duckdb, str) else "same" if duckdb == quixote else "different"
 
 
+WRONG = ("different", "only Quixote answers")
+
+
 def compare(family, part, parts, every, show):
-    """One part of a family: the counts by kind, the errors behind them, and examples of a difference."""
+    """One part of a family: the counts by kind, the errors behind them, and examples of a wrong answer."""
     import duckdb
     import quixote as qe
 
     statements, tables = FAMILIES[family]
     kinds, errors, examples = collections.Counter(), collections.Counter(), []
-    with duckdb.connect(config={"threads": 1}) as con, qe.Session() as session:
+    with duckdb.connect(config={"threads": 1}) as con, qe.Session(qe.Runtime(cpu_threads=1, io_threads=1)) as session:
         for name, table in tables().items():
             con.register(name, table)
             session.register(name, table)
         for sql in itertools.islice(statements(), part, None, parts):
             if zlib.crc32(sql.encode()) % every:  # a fixed step would leave out whole forms
                 continue
-            theirs = answer(lambda: con.execute(sql).fetchall())
-            ours = answer(lambda: [tuple(row.values()) for row in pa.table(session.sql(sql).collect()).to_pylist()])
+            theirs = answer(lambda: con.execute(sql).fetchall(), duckdb.Error)
+            ours = answer(lambda: [tuple(row.values()) for row in pa.table(session.sql(sql).collect()).to_pylist()],
+                          (ValueError, TypeError, NotImplementedError))
             kind = classify(theirs, ours)
+            if kind == "only Quixote answers" and any(limit in theirs for limit in DUCKDB_LIMITS.get(family, ())):
+                kind = "only Quixote answers, a limit of DuckDB"
             kinds[kind] += 1
             if kind.startswith("only"):
                 errors[f"{kind}: {ours if isinstance(ours, str) else theirs}"] += 1
-            if kind == "different" and len(examples) < show:
+            if kind in WRONG and len(examples) < show:
                 examples.append(f"{sql}\n  DuckDB  {theirs}\n  Quixote {ours}")
     return kinds, errors, examples
 
@@ -202,11 +228,11 @@ def main():
     parser.add_argument("families", nargs="*", metavar="family", help=f"any of {', '.join(FAMILIES)}; all by default")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--every", type=int, default=1, help="run about one statement of this many")
-    parser.add_argument("--show", type=int, default=3, help="print this many differences of each family")
+    parser.add_argument("--show", type=int, default=3, help="print this many wrong answers of each family")
     args = parser.parse_args()
     if unknown := set(args.families) - set(FAMILIES):
         parser.error(f"unknown family: {', '.join(sorted(unknown))}")
-    different = 0
+    wrong = 0
     parts = args.jobs * 4  # small ones keep all processes busy
     with ProcessPoolExecutor(args.jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
         for family in args.families or FAMILIES:
@@ -224,9 +250,9 @@ def main():
                 print(f"          {count:7} {error}")
             for example in examples[:args.show]:
                 print(example)
-            different += kinds["different"]
-    if different:
-        raise SystemExit(f"{different} statements give another answer than DuckDB without an error")
+            wrong += sum(kinds[kind] for kind in WRONG)
+    if wrong:
+        raise SystemExit(f"{wrong} statements give an answer that DuckDB does not give")
 
 
 if __name__ == "__main__":
