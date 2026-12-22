@@ -110,7 +110,7 @@ def _client_checks(name: str, loaded: dict) -> set[tuple[str, str, str]]:
     for engine, check in loaded["suite"].get("client_checks", {}).items():
         if not check["ok"]:
             raise ValueError(f"{name}: our script made {engine} slower than its own client did")
-        passed.add((loaded["table"].split("/")[0], engine, check["client_version"]))
+        passed.add((loaded["table"].split("/")[0], engine, check["version"]))
     return passed
 
 

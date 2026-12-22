@@ -39,7 +39,7 @@ def write_suite(directory: Path, runs: dict[tuple[str, int], float | list[float]
         records.append({"engine": engine, "threads": threads, "status": "ok", "result": name, "sha256": hashlib.sha256(raw).hexdigest(),
                         **({"pinned_cpus": cpus, "other_busy_cpus": other_cpus} if clickbench else
                            {"cpus": cpus, "other_cpu_s": other_cpus * 10, "wall_s": 10.0})})
-    checks = {engine: {"ok": True, "client_version": "1.0"} for engine, _ in runs if engine.startswith("duckdb")}
+    checks = {engine: {"ok": True, "version": "1.0"} for engine, _ in runs if engine.startswith("duckdb")}
     suite = {"source": {"commit": commit, "dirty": False}, "host": HOST, "dataset_sha256": "a" * 64, "manifest_sha256": "1" * 64,
              "timed_runs": 3, "pin": "physical", "numa_node": 0, "runs": records, "client_checks": checks if clients is None else clients,
              **({"benchmark": "clickbench"} if clickbench else {"data_scale": "100"}), **changes}
@@ -154,7 +154,7 @@ def test_small_differences_are_equal_in_both_directions(ours, theirs, expected):
     ((["v1-1", "new"],), {"other_cpus": 6.0}, "other processes used"),
     ((["v1-1", "v1-2"], ["new", "v2-2"]), {**V2, "runs": {(CACHED, 64): 90.0}, "first_core": 64}, "other cores at 64 threads"),
     ((["v1-1", "v1-2"], ["new"]), {**V2, "rewrite": {**V2["rewrite"], "source_manifest_sha256": "2" * 64}}, "not made from the v1 files"),
-    ((["v1-1", "new"],), {"clients": {CACHED: {"ok": False, "client_version": "1.0"}}}, "slower than its own client"),
+    ((["v1-1", "new"],), {"clients": {CACHED: {"ok": False, "version": "1.0"}}}, "slower than its own client"),
 ])
 def test_a_sweep_that_cannot_be_trusted_is_refused(data: Path, sweeps, suite: dict, message: str):
     write_suite(data / "new", **{"runs": RUNS, **suite})
@@ -163,7 +163,7 @@ def test_a_sweep_that_cannot_be_trusted_is_refused(data: Path, sweeps, suite: di
         publish.collect(data)
 
 
-@pytest.mark.parametrize("clients", [{}, {CACHED: {"ok": True, "client_version": "0.9"}}])
+@pytest.mark.parametrize("clients", [{}, {CACHED: {"ok": True, "version": "0.9"}}])
 def test_a_client_check_counts_only_for_its_benchmark_and_version(data: Path, clients: dict):
     write_suite(data / "a", {(CACHED, 64): 150.0}, clients=clients, data_scale="10")
     write_suite(data / "b", {(CACHED, 64): 150.0}, clients={}, data_scale="10")
