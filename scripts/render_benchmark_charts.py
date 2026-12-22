@@ -16,8 +16,14 @@ import json
 import math
 import re
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from benchmarks.engines import CONFIGURATIONS  # noqa: E402
+
 DATA_DIR = ROOT / "build" / "benchmark-data"
 ASSETS_DIR = ROOT / "docs" / "user" / "assets"
 
@@ -393,6 +399,39 @@ def _load_single_scaling(directory: Path, publication: bool = True,
             "commits": dict.fromkeys(totals, built), "records": records, "placements": placements}
 
 
+def _use_fastest(data: dict) -> dict:
+    """Draw each engine in its fastest measured configuration, under the engine's own name.
+
+    The fastest has the lowest total at the highest core count that all of its
+    configurations reached. One line never mixes configurations.
+    """
+    parts = {part: dict(data[part]) for part in ("totals", "reports", "versions", "commits")}
+    settings: dict[str, str] = {}
+    for engine in dict.fromkeys(c.engine for c in CONFIGURATIONS.values()):
+        measured = [name for name, c in CONFIGURATIONS.items() if c.engine == engine and name in parts["totals"]]
+        if not measured:
+            continue
+        shared = set.intersection(*(set(parts["totals"][name]) for name in measured))
+        if not shared:
+            raise ValueError(f"{' and '.join(measured)} have no core count in common")
+        fastest = min(measured, key=lambda name: parts["totals"][name][max(shared)])
+        settings[engine] = CONFIGURATIONS[fastest].settings
+        for values in parts.values():
+            kept = values[fastest]
+            for name in measured:
+                del values[name]
+            values[engine] = kept
+    if "clickhouse" in settings:
+        raise ValueError("the charts have no line for clickhouse-local yet; pass --exclude-engine clickhouse-local")
+    return {**data, **parts, "settings": settings}
+
+
+def _built_label(data: dict, engine: str, label: str) -> str:
+    """An engine's version and settings for a chart's caption."""
+    settings = data.get("settings", {}).get(engine)
+    return f'{label} {data["versions"].get(engine, "?")}' + (f" ({html.escape(settings)})" if settings else "")
+
+
 def _check_compatible_baseline(primary_suite: dict, baseline_suite: dict,
                                primary_dir: Path, baseline_dir: Path) -> None:
     """Ensure a competitor baseline sweep matches the primary sweep's host, dataset, and settings."""
@@ -442,11 +481,11 @@ def load_scaling(directory: Path, publication: bool = True,
     excluded = set(exclude_engines or ())
     primary = _load_single_scaling(directory, publication=publication, exclude_engines=excluded)
     if baseline_dir is None:
-        return {k: v for k, v in primary.items() if k != "placements"}
+        return _use_fastest({k: v for k, v in primary.items() if k != "placements"})
 
     baseline_dirs = [baseline_dir] if isinstance(baseline_dir, Path) else list(baseline_dir)
     if not baseline_dirs:
-        return {k: v for k, v in primary.items() if k != "placements"}
+        return _use_fastest({k: v for k, v in primary.items() if k != "placements"})
 
     placements = dict(primary["placements"])
     totals = {engine: dict(series) for engine, series in primary["totals"].items()}
@@ -472,8 +511,8 @@ def load_scaling(directory: Path, publication: bool = True,
             versions[engine] = baseline["versions"][engine]
             commits[engine] = baseline["commits"][engine]
             records.extend(r for r in baseline["records"] if r["engine"] == engine)
-    return {"suite": primary["suite"], "totals": totals, "reports": reports, "versions": versions,
-            "commits": commits, "records": records}
+    return _use_fastest({"suite": primary["suite"], "totals": totals, "reports": reports, "versions": versions,
+                         "commits": commits, "records": records})
 
 
 def _marker(shape: str, x: float, y: float, color: str, ring: str) -> str:
@@ -658,7 +697,7 @@ def render_scaling_svg(data: dict, mode: str, *, cpu_label: str | None = None) -
         ("datafusion", "DataFusion"),
     ):
         if eng in totals:
-            built_parts.append(f'{label} {versions.get(eng, "?")}')
+            built_parts.append(_built_label(data, eng, label))
     built = " · ".join(built_parts)
     # Three short lines: one long line ran past the right edge of the image.
     for offset, text in ((44, " · ".join(measured)), (28, " · ".join(checked)), (12, built)):
@@ -852,7 +891,7 @@ def render_headline_bar_svg(data: dict, mode: str, *, threads: int | None = None
     built_parts = [f"{_quixote_rev_label(data)}{_query_memory_budget_label(data, t)}"]
     for eng, label in (("polars", "Polars"), ("duckdb", "DuckDB"), ("chdb", "chDB"), ("acero", "Arrow Acero"), ("datafusion", "DataFusion")):
         if eng in totals and t in totals[eng]:
-            built_parts.append(f'{label} {versions.get(eng, "?")}')
+            built_parts.append(_built_label(data, eng, label))
     line2 = " · ".join(built_parts)
     out.append(f'  <text x="24" y="{h - 28}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line1}</text>')
     out.append(f'  <text x="24" y="{h - 12}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line2}</text>')
@@ -977,7 +1016,7 @@ def render_per_query_comparison_svg(data: dict, mode: str, *, threads: int | Non
         quiet_part = "other processes not measured"
     prov_line = (
         f"Measured by benchmarks/tpch/suite.py · {_quixote_rev_label(data)}{_query_memory_budget_label(data, t)} · "
-        f"DuckDB {dk_ver or '?'} · {quiet_part} · 22/22 verified"
+        f"{_built_label(data, 'duckdb', 'DuckDB')} · {quiet_part} · 22/22 verified"
     )
     out.append(f'  <text x="24" y="{h - 40}" font-family="{FONT_SANS}" font-size="10.5" font-weight="550" fill="{p["muted"]}">{summary_line}</text>')
     out.append(f'  <text x="24" y="{h - 24}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{prov_line}</text>')
@@ -1138,11 +1177,11 @@ def load_clickbench(directory: Path, *, publication: bool = True,
     excluded = set(exclude_engines or ())
     primary = _load_single_clickbench(directory, publication=publication, exclude_engines=excluded)
     if baseline_dir is None:
-        return {k: v for k, v in primary.items() if k != "placements"}
+        return _use_fastest({k: v for k, v in primary.items() if k != "placements"})
 
     baseline_dirs = [baseline_dir] if isinstance(baseline_dir, Path) else list(baseline_dir)
     if not baseline_dirs:
-        return {k: v for k, v in primary.items() if k != "placements"}
+        return _use_fastest({k: v for k, v in primary.items() if k != "placements"})
 
     placements = dict(primary["placements"])
     totals = {engine: dict(series) for engine, series in primary["totals"].items()}
@@ -1168,14 +1207,14 @@ def load_clickbench(directory: Path, *, publication: bool = True,
             versions[engine] = baseline["versions"][engine]
             commits[engine] = baseline["commits"][engine]
             records.extend(r for r in baseline["records"] if r["engine"] == engine)
-    return {
+    return _use_fastest({
         "suite": primary["suite"],
         "totals": totals,
         "reports": reports,
         "versions": versions,
         "commits": commits,
         "records": records,
-    }
+    })
 
 
 def render_clickbench_summary_svg(
@@ -1461,7 +1500,7 @@ def render_clickbench_scaling_svg(data: dict, mode: str, *, cpu_label: str | Non
     built_parts = [_quixote_rev_label(data)]
     for eng, label in (("duckdb", "DuckDB"), ("datafusion", "DataFusion"), ("chdb", "chDB")):
         if eng in totals:
-            built_parts.append(f'{label} {versions.get(eng, "?")}')
+            built_parts.append(_built_label(data, eng, label))
     for offset, text in ((44, " · ".join(measured)), (28, " · ".join(checked)), (12, " · ".join(built_parts))):
         out.append(
             f'  <text x="24" y="{h - offset}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{text}</text>'

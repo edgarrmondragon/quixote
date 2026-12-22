@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import resource
 import subprocess
 import sys
 import time
@@ -142,6 +141,8 @@ def wait_until_quiet(cpus: list[int], limit: float | None, timeout: float) -> fl
 
 
 def children_cpu_seconds() -> float:
+    import resource  # Not on Windows, where the runners work and the suites do not.
+
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 

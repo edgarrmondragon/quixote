@@ -99,6 +99,15 @@ def _write_clickbench_suite(
     return directory
 
 
+def test_clickbench_draws_the_faster_duckdb_and_names_its_settings(tmp_path: Path) -> None:
+    suite = _write_clickbench_suite(tmp_path / "cb", engines=(
+        ("quixote-sql", "0.3.0", 250.0), ("duckdb", "2.0.1", 230.0), ("duckdb-metadata-cache", "2.0.1", 220.0)))
+    data = charts.load_clickbench(suite)
+    assert set(data["totals"]) == {"quixote-sql", "duckdb"}
+    assert data["reports"]["duckdb"][64]["engine"] == "duckdb-metadata-cache"
+    assert "DuckDB 2.0.1 (parquet_metadata_cache = true)" in charts.render_clickbench_scaling_svg(data, "light")
+
+
 def test_load_clickbench_rejects_noisy_linux_and_tampered_report(tmp_path):
     noisy = _write_clickbench_suite(tmp_path / "noisy", other_busy=5.0, threads_list=(64,))
     with pytest.raises(ValueError, match="other processes used"):
