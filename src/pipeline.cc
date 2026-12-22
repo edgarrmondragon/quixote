@@ -1566,14 +1566,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     std::pmr::vector<Accumulator> accumulators;
     std::pmr::vector<DecimalSum> decimals;
     bool finished = false, pruning = false;
-    // The counts of a partition of distinct tuples, while it is being counted.
-    struct PrefixCounts {
-      PrefixCounts(std::pmr::memory_resource* resource, const BoundPlan& plan, GroupKeyStorage* keys)
-          : state(resource, plan, keys) {}
-      GroupState state;
-      size_t tuples = 0;
-    };
-    std::shared_ptr<PrefixCounts> counts;
   };
   Column MakePositionColumn(uint64_t slice_ordinal, uint64_t count,
                             std::optional<std::span<const uint32_t>> source_rows,
@@ -1821,35 +1813,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     if (prefix_ && &groups.plan == plan_.get())
       return KeepGroups(ReduceTuples(budget_, resource_.get(), *prefix_, groups, begin, count));
     return KeepGroups(ReduceGroups(budget_, resource_.get(), plan, groups, begin, count));
-  }
-
-  // Counts the distinct tuples of a finished partition for each prefix, one
-  // step a call. Returns whether it is done. Where nearly every tuple starts a
-  // prefix there is little to add up, and the tuples stay as they are.
-  bool CountPartition(GroupContext& partition, Local& local) {
-#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
-    auto& tuples = *partition.state;
-    if (!prefix_ || &tuples.plan != plan_.get() || !tuples.size()) return true;
-    if (!local.counts) {
-      auto* memory = spill_ ? static_cast<std::pmr::memory_resource*>(&spill_->memory) : resource_.get();
-      local.counts = std::allocate_shared<typename Local::PrefixCounts>(
-          ResourceAllocator<typename Local::PrefixCounts>(resource_), memory, *prefix_, &*partition.key_storage);
-    }
-    auto& counts = local.counts->state;
-    const auto end = std::min(tuples.size(), local.counts->tuples + 32768);
-    counts.CountPrefixes(tuples, local.counts->tuples, end);
-    local.counts->tuples = end;
-    if (counts.size() > end / 2) {
-      local.counts.reset();
-      return true;
-    }
-    if (end < tuples.size()) return false;
-    // Both states use the partition's arena, so the intern IDs stay good.
-    counts.strings = std::move(tuples.strings);
-    partition.state.emplace(std::move(counts));
-    local.counts.reset();
-#endif
-    return true;
   }
 
   struct GroupSlice {
@@ -2110,7 +2073,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       const auto& state = *groups_[index].state;
       const auto count = std::min<size_t>(32768, state.size() - source.offset);
       lock.unlock();
-      state.Partition(source.offset, count, source.buckets, merge.counts.empty() ? 0 : prefix_->keys.size(), merge.heavy);
+      state.Partition(source.offset, count, source.buckets, prefix_ ? prefix_->keys.size() : 0, merge.heavy);
       lock.lock();
       source.offset += count;
       if (source.offset == state.size()) {
@@ -2124,8 +2087,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     lock.unlock();
     if (merge.cursors[partition].source != groups_.size()) merge.Merge(partition, groups_);
     const bool done = merge.cursors[partition].source == groups_.size() &&
-        (!GroupLimit() || merge.targets[partition].state->KeepTopK(*GroupLimit())) &&
-        CountPartition(merge.targets[partition], locals_[index]);
+        (!GroupLimit() || merge.targets[partition].state->KeepTopK(*GroupLimit()));
     lock.lock();
     if (!done) return InvokeResult::Ready;
     merge.next_partition[index] += groups_.size();
@@ -2264,7 +2226,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     if (!pruning && !radix->DrainPartitionFinal(p, step_rows)) return InvokeResult::Ready;
     auto& target = radix->targets()[p].state;
     if (target && ((GroupLimit() && !target->KeepTopK(*GroupLimit())) ||
-                   !CountPartition(radix->targets()[p], locals_[index]))) {
+                   (prefix_ && !radix->CountPrefixes(p, *prefix_)))) {
       pruning = true;
       return InvokeResult::Ready;
     }

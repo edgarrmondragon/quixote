@@ -1197,6 +1197,30 @@ bool RadixGroupState::DrainPartitionFinal(size_t p, size_t max_rows) {
   return true;
 }
 
+bool RadixGroupState::CountPrefixes(size_t p, const BoundPlan& count, size_t max_rows) {
+#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
+  auto& part = partitions_[p];
+  auto& target = targets_[p];
+  if (!target.state || !target.state->size()) return true;
+  auto& tuples = *target.state;
+  if (!part.counts) {
+    const std::pmr::polymorphic_allocator<GroupState> allocator(table_resource_);
+    part.counts = std::allocate_shared<GroupState>(allocator, table_resource_, count, &*target.key_storage);
+  }
+  const auto end = std::min(tuples.size(), part.counted + max_rows);
+  part.counts->CountPrefixes(tuples, part.counted, end);
+  part.counted = end;
+  if (part.counts->size() <= end / 2) {
+    if (end < tuples.size()) return false;
+    // Both states use the partition's arena, so the intern IDs stay good.
+    part.counts->strings = std::move(tuples.strings);
+    target.state.emplace(std::move(*part.counts));
+  }
+  part.counts.reset();
+#endif
+  return true;
+}
+
 std::optional<Batch> RadixGroupState::PopSpillPartialBatch(size_t p) {
   auto& part = partitions_[p];
   if (part.partial_batches.empty()) return std::nullopt;
