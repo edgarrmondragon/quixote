@@ -155,9 +155,11 @@ def test_python_pair_aggregates():
 
 
 def test_pair_aggregates_combine_partial_groups(tmp_path):
-    rows = 40000
-    t = pa.table({"g": [i % 9000 for i in range(rows)], "k": [(i * 7919) % 40009 for i in range(rows)],
-                  "s": [f"value {i}" for i in range(rows)]})
+    # Four rows for each group, in different batches. The strings make the groups outgrow the smaller limit.
+    rows = 1200
+    t = pa.table({"g": [i % 300 for i in range(rows)], "k": [(i * 7919) % 40009 for i in range(rows)],
+                  "s": [f"{i:0200}" for i in range(rows)]})
+    t = pa.Table.from_batches(t.to_batches(max_chunksize=100))
     query = "SELECT g, arg_max(s, k) AS a, first(s ORDER BY k) AS b, covar_pop(k, g + k % 7) AS c, " \
             "corr(k, k % 11) AS r FROM t GROUP BY g ORDER BY g"
     with duckdb.connect(config={"threads": 1}) as duck, make_runtime(cpu_threads=4, spill_directory=str(tmp_path)) as runtime, \
@@ -165,8 +167,8 @@ def test_pair_aggregates_combine_partial_groups(tmp_path):
         duck.register("t", t)
         session.register("t", t)
         expected = canonical(duck.sql(query).fetchall())
-        for limit in ("128 MiB", "3 MiB"):
+        for limit, spills in (("64 MiB", False), ("1 MiB", True)):
             with session.sql(query).stream(memory_limit=limit) as stream:
                 actual = pa.Table.from_batches([pa.record_batch(batch) for batch in stream])
             assert canonical(zip(*actual.to_pydict().values())) == expected
-        assert runtime.stats()["total_spilled_bytes"] > 0
+            assert (runtime.stats()["total_spilled_bytes"] > 0) == spills
