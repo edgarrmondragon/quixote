@@ -105,7 +105,13 @@ def test_clickbench_draws_the_faster_duckdb_and_names_its_settings(tmp_path: Pat
     data = charts.load_clickbench(suite)
     assert set(data["totals"]) == {"quixote-sql", "duckdb"}
     assert data["reports"]["duckdb"][64]["engine"] == "duckdb-metadata-cache"
-    assert "DuckDB 2.0.1 (parquet_metadata_cache = true)" in charts.render_clickbench_scaling_svg(data, "light")
+    named = "DuckDB 2.0.1 (parquet_metadata_cache = true)"
+    assert named in charts.render_clickbench_scaling_svg(data, "light")
+    assert named in charts.render_clickbench_summary_svg([("Host A", "64c", data, 64)], "light")
+
+    defaults = charts.load_clickbench(_write_clickbench_suite(tmp_path / "defaults"))
+    with pytest.raises(ValueError, match="default settings.*differs from.*parquet_metadata_cache"):
+        charts.render_clickbench_summary_svg([("Host A", "64c", data, 64), ("Host B", "64c", defaults, 64)], "light")
 
 
 def test_load_clickbench_rejects_noisy_linux_and_tampered_report(tmp_path):

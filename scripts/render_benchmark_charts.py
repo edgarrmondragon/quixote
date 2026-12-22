@@ -1293,11 +1293,12 @@ def render_clickbench_summary_svg(
                 f"ClickBench summary panel {title!r} uses {q_label}, "
                 f"which differs from {first_q_label} in the first panel"
             )
-        for eng, ver in data["versions"].items():
-            if eng in first_versions and first_versions[eng] != ver:
+        for eng in data["versions"]:
+            used, first = _built_label(data, eng, eng), _built_label(panels[0][2], eng, eng)
+            if eng in first_versions and used != first:
                 raise ValueError(
-                    f"ClickBench summary panel {title!r} uses {eng} {ver}, "
-                    f"which differs from {first_versions[eng]} in the first panel"
+                    f"ClickBench summary panel {title!r} uses {used}, "
+                    f"which differs from {first} in the first panel"
                 )
     rows_count = int(first_suite.get("rows") or 0)
     rows_label = f"~{round(rows_count / 1_000_000)}M rows" if rows_count >= 1_000_000 else f"{rows_count:,} rows"
@@ -1379,7 +1380,7 @@ def render_clickbench_summary_svg(
     built_parts = [first_q_label]
     for eng, label in (("duckdb", "DuckDB"), ("datafusion", "DataFusion"), ("chdb", "chDB")):
         if eng in versions:
-            built_parts.append(f"{label} {versions[eng]}")
+            built_parts.append(_built_label(panels[0][2], eng, label))
     line2 = " · ".join(built_parts)
     out.append(f'  <text x="24" y="{h - 28}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line1}</text>')
     out.append(f'  <text x="24" y="{h - 12}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line2}</text>')
