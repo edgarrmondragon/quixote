@@ -81,7 +81,12 @@ def test_sql_strftime_forms(session, duck):
 
 def test_sql_strftime_takes_either_order(session, duck):
     for call in ("strftime('%Y' || '-%m', d)", "strftime(d, '%Y' || '-%m')", "strftime(upper('%y'), ts)",
-                 "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')"):
+                 "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')",
+                 # A format that is computed, beside a NULL with or without a type.
+                 "strftime(upper('%y'), NULL)", "strftime(NULL, upper('%y'))", "strftime(upper('%y'), CAST(NULL AS DATE))",
+                 "strftime(CAST(NULL AS TIMESTAMP), upper('%y'))", "strftime(CAST(NULL AS VARCHAR), NULL)",
+                 "strftime(upper('%y'), CASE WHEN d IS NULL THEN NULL END)", "strftime(CASE WHEN d IS NULL THEN NULL END, upper('%y'))",
+                 "strftime(lower('X'), d)", "strftime(d, lower('X'))"):
         same(session, duck, call)
 
 
@@ -317,3 +322,9 @@ def test_sql_date_functions_take_parameters():
             cur.execute(sql, (value,))
             assert cur.fetchall() == [("2024-01",)], sql
         assert cur.adbc_prepare("SELECT strftime(d, ? || '-%m') FROM t").types == [pa.string()]
+        for call in ("strftime(upper('%y'), ?)", "strftime(?, upper('%y'))", "strftime('%Y', ?)", "strftime(?, '%Y')"):
+            assert cur.adbc_prepare(f"SELECT {call}").types == [pa.date32()], call
+            for value, want in ((dt.date(2024, 1, 31), "2024"), (dt.datetime(2023, 1, 31, 5), "2023"), (None, None)):
+                cur.execute(f"SELECT {call}", (value,))
+                assert cur.fetchall() == [(want,)], (call, value)
+        assert cur.adbc_prepare("SELECT strftime(upper(?), ?)").types == [pa.string(), pa.date32()]

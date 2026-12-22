@@ -52,7 +52,9 @@ class DateFunctionBinder {
   }
 
   BoundVal Argument(size_t i, Type untyped) {
-    auto v = BindExpr(st_, ast_.args[i], cols_, group_env_, windows_, untyped);
+    return Typed(i, BindExpr(st_, ast_.args[i], cols_, group_env_, windows_, untyped), untyped);
+  }
+  BoundVal Typed(size_t i, BoundVal v, Type untyped) {
     return v.is_untyped_null ? CoerceTo(st_, std::move(v), untyped, ast_.args[i].pos) : v;
   }
 
@@ -106,15 +108,21 @@ class DateFunctionBinder {
 
   BoundVal Strftime() {
     Arguments(2, "a date and a format");
-    // SQLite puts the format first, and DuckDB takes either order.
-    bool format_first = ast_.args[0].kind == ExprKind::String && ast_.args[1].kind != ExprKind::String &&
-                        ast_.args[0].text.find('%') != std::string::npos;
-    auto second = Argument(1, format_first ? Type::Date32 : Type::Utf8);
-    format_first = format_first || IsTemporal(second.type);
-    const auto v = format_first ? Temporal(1, std::move(second)) : Temporal(0, Type::Date32);
-    const auto format = format_first ? Format(0) : Format(1, second);
-    if (!format) return Value(LitNull(Type::Utf8), Type::Utf8);
-    return Checked(format_first ? 0 : 1, [&] { return Value(v.expr.Strftime(*format), Type::Utf8); });
+    // A NULL or a parameter gets its type once it is clear which argument is the format.
+    auto first = BindExpr(st_, ast_.args[0], cols_, group_env_, windows_);
+    auto second = BindExpr(st_, ast_.args[1], cols_, group_env_, windows_);
+    const auto is_literal = [](const BoundVal& v) { return v.literal_ast && v.literal_ast->kind == ExprKind::String; };
+    // SQLite puts the format first, and DuckDB takes either order. Of all text, only a literal
+    // can be a date.
+    const bool first_is_text = !first.is_untyped_null && first.type.is_text() &&
+                               (!is_literal(first) || first.literal_ast->text.find('%') != std::string::npos);
+    const bool format_first = (!second.is_untyped_null && IsTemporal(second.type)) ||
+                              (first_is_text && !is_literal(second));
+    const size_t date = format_first ? 1 : 0, format = 1 - date;
+    const auto v = Temporal(date, Typed(date, std::move(format_first ? second : first), Type::Date32));
+    const auto text = Format(format, Typed(format, std::move(format_first ? first : second), Type::Utf8));
+    if (!text) return Value(LitNull(Type::Utf8), Type::Utf8);
+    return Checked(format, [&] { return Value(v.expr.Strftime(*text), Type::Utf8); });
   }
 
   BoundVal Strptime() {
