@@ -7,8 +7,13 @@ threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` lists the configurations of the other engines, with
 their settings, what each keeps in memory between queries and a link to its
 documentation. Unless `--engines` says otherwise, the suites run one of them per
-engine. A chart shows one configuration of an engine and names its settings. If a
-directory holds more, choose with `--exclude-engine`.
+engine. To look at a sweep, draw it by thread count. A chart shows one configuration
+of an engine and names its settings; if the directory holds more, choose with
+`--engines`:
+
+```sh
+uv run --no-sync python scripts/publish_benchmarks.py local build/tpch-results/sf10
+```
 
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,
@@ -68,6 +73,7 @@ branch, list them in its `published.toml`, and check the branch out at
 
 ```toml
 review = "reviews/engine-settings.md"
+both_files = ["duckdb-metadata-cache", "quixote-sql-open"]  # Need results on V1 and V2 files.
 
 [show]
 tpch = ["duckdb-metadata-cache", "quixote-sql-open", "quixote", "datafusion-metadata-cache"]
@@ -104,13 +110,16 @@ uv run --no-sync python scripts/publish_benchmarks.py write
 `collect` writes `docs/user/assets/benchmarks.json` and stops if a reader could
 not trust the result. It needs, for every engine that a page shows:
 
-- two rounds at the highest thread count, no more than 5% apart
-- a round in which the engine's own client was about as fast (`--check-clients`;
-  DuckDB and DataFusion)
+- two rounds at the highest thread count, and no two rounds more than 5% apart
+- a sweep of the same benchmark and scale in which our script was about as fast as
+  the engine's own client (`--check-clients`; DuckDB and DataFusion)
 - a run with the engine's defaults, so that nobody has to guess what our settings do
-- the same files for everything in one table
+- the same files, cores and settings for everything in one table, and V2 files that
+  were made from the V1 files beside them
 - a clean checkout, and other processes on at most 2% of the cores
-- a review of the settings, kept on the branch
+- a review of the settings, kept on the branch and linked from the page
+
+An engine or a set of files without a result needs a `[[gap]]` with the reason.
 
 `write` fills in the markers and draws the charts, in light and dark. The
 documentation build runs `publish_benchmarks.py check`, which fails if a page or a

@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -301,7 +302,7 @@ def test_run_refuses_two_configurations_before_it_measures(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["run.py", "--engines", "quixote, duckdb,duckdb-metadata-cache"])
     with pytest.raises(SystemExit):
         run.main()
-    assert "choose one of duckdb, duckdb-metadata-cache" in capsys.readouterr().err
+    assert "one configuration of an engine; choose from quixote, duckdb, duckdb-metadata-cache" in capsys.readouterr().err
 
 
 def test_run_resolves_relative_paths_from_caller_cwd(tmp_path: Path, monkeypatch):
@@ -598,7 +599,7 @@ def test_a_noisy_run_is_refused_for_publication_but_drawn_for_its_owner(tmp_path
     with pytest.raises(ValueError, match="other processes used 5.0%"):
         charts.load_tpch(noisy)
     _rewrite(noisy / "suite.json", lambda m: m.update(data_scale="1"))
-    assert "Other processes used at most 5.0% of the cores." in publish_benchmarks.local_chart(noisy, {"quixote"}, "light")
+    assert "Other processes used at most 5.0% of the cores." in publish_benchmarks.local_chart(noisy, "light")
 
     # A run from before the suite measured other processes cannot show that the machine was quiet.
     unmeasured = _scaling_dir(tmp_path, "unmeasured", "a" * 40, "CPU", [("quixote", 8, 50.0)])
@@ -606,7 +607,7 @@ def test_a_noisy_run_is_refused_for_publication_but_drawn_for_its_owner(tmp_path
     with pytest.raises(ValueError, match="did not measure what other processes used"):
         charts.load_tpch(unmeasured)
     _rewrite(unmeasured / "suite.json", lambda m: m.update(data_scale="1"))
-    assert "Other processes were not measured." in publish_benchmarks.local_chart(unmeasured, {"quixote"}, "light")
+    assert "Other processes were not measured." in publish_benchmarks.local_chart(unmeasured, "light")
 
 
 def test_a_local_chart_draws_uncommitted_source_and_says_so(tmp_path: Path):
@@ -615,15 +616,22 @@ def test_a_local_chart_draws_uncommitted_source_and_says_so(tmp_path: Path):
     import render_benchmark_charts as charts
 
     dirty = _scaling_dir(tmp_path, "dirty", "a" * 40, "CPU", [
-        ("quixote", 8, 50.0), ("quixote", 4, 90.0), ("duckdb", 8, 70.0), ("datafusion", 8, 80.0)])
+        ("quixote", 8, 50.0), ("quixote", 4, 90.0), ("duckdb", 8, 70.0), ("duckdb-metadata-cache", 8, 60.0), ("quixote-sql-vortex", 8, 80.0)])
     _rewrite(dirty / "suite.json", lambda m: m["source"].update(dirty=True))
     with pytest.raises(ValueError, match="clean, committed source tree"):
         charts.load_tpch(dirty)
-    # An earlier run left another configuration in the directory.
     _rewrite(dirty / "suite.json", lambda m: m.update(data_scale="10"))
-    svg = publish_benchmarks.local_chart(dirty, {"quixote", "duckdb"}, "light")
-    assert "Source aaaaaaaaaa with uncommitted changes" in svg and "TPC-H SF 10 by thread count" in svg
-    assert ">DuckDB<" in svg and ">DataFusion<" not in svg
+    # An earlier run left another configuration and an engine without a line in the directory.
+    with pytest.raises(ValueError, match="do not know quixote-sql-vortex"):
+        publish_benchmarks.local_chart(dirty, "light")
+    with pytest.raises(ValueError, match="one configuration of an engine"):
+        publish_benchmarks.local_chart(dirty, "light", ["duckdb", "duckdb-metadata-cache"])
+    texts = [node.text for node in ET.fromstring(
+        publish_benchmarks.local_chart(dirty, "light", ["quixote", "duckdb-metadata-cache"])).iter("{http://www.w3.org/2000/svg}text")]
+    notes = " ".join(texts[2:5])
+    assert texts[0] == "TPC-H SF 10 by thread count" and {"Quixote plans", "DuckDB"} <= set(texts)
+    assert "DuckDB 1 (parquet_metadata_cache = true), Quixote plans 1 (hand-written plans). Published files." in notes
+    assert "Source aaaaaaaaaa with uncommitted changes. Other processes used at most 0.0% of the cores." in notes
 
 
 def test_one_line_cannot_mix_engine_versions(tmp_path: Path):

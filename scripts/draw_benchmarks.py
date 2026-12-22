@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import math
+import textwrap
 
 FONT = "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 WIDTH = 760
@@ -15,11 +16,10 @@ INK = {"light": {"card": "#fafafa", "line": "#e4e4e7", "text": "#09090b", "muted
 # In this order, neighbors stay apart for color-blind readers, in both modes.
 COLORS = {name: dict(zip(("light", "dark"), colors)) for name, colors in {
     "Quixote SQL": ("#257de0", "#338ced"), "DuckDB": ("#f47230", "#e76624"), "Quixote plans": ("#00b894", "#00a888"),
-    "ClickHouse local": ("#f2a600", "#d28e05"), "chDB": ("#f2a600", "#d28e05"), "DataFusion": ("#ee7fac", "#e24d8b"),
-    "Polars plans": ("#6a4ce2", "#9887ef"), "Acero plans": ("#008a17", "#0aac23")}.items()}
-SHAPES = {"Quixote SQL": "circle", "DuckDB": "square", "Quixote plans": "ring", "ClickHouse local": "triangle", "chDB": "triangle",
-          "DataFusion": "diamond", "Polars plans": "cross",
-          "Acero plans": "diamond"}
+    "ClickHouse local": ("#f2a600", "#d28e05"), "DataFusion": ("#ee7fac", "#e24d8b"), "Polars plans": ("#6a4ce2", "#9887ef"),
+    "chDB": ("#ec4647", "#eb6263"), "Acero plans": ("#008a17", "#0aac23")}.items()}
+SHAPES = {"Quixote SQL": "circle", "DuckDB": "square", "Quixote plans": "ring", "ClickHouse local": "triangle", "DataFusion": "diamond",
+          "Polars plans": "cross", "chDB": "wedge", "Acero plans": "dash"}
 
 # One row of a chart: engine, files (v1 or v2), and seconds by thread count.
 Row = tuple[str, str, dict[int, float]]
@@ -28,13 +28,16 @@ Row = tuple[str, str, dict[int, float]]
 class _Svg:
     def __init__(self, mode: str, title: str, subtitle: str, height: float, footer: str):
         self.ink, self.mode = INK[mode], mode
+        notes = textwrap.wrap(footer, 125)
+        height += 14 * (len(notes) - 1)
         self.lines = [
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height:.0f}" width="{WIDTH}" height="{height:.0f}" '
             f'role="img" aria-label="{html.escape(title)}" font-family="{html.escape(FONT)}">',
             f'  <rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1:.0f}" rx="12" fill="{self.ink["card"]}" stroke="{self.ink["line"]}"/>']
         self.text(24, 32, title, size=15, weight=650)
         self.text(24, 50, subtitle, color="subtle")
-        self.text(24, height - 14, footer, color="subtle", size=10.5)
+        for i, note in enumerate(notes):
+            self.text(24, height - 14 * (len(notes) - i), note, color="subtle", size=10.5)
 
     def text(self, x: float, y: float, value: str, *, color: str = "text", size: float = 11.5, weight: int = 400, anchor: str = "start") -> None:
         self.lines.append(f'  <text x="{x:.1f}" y="{y:.1f}" font-size="{size}" font-weight="{weight}" text-anchor="{anchor}" '
@@ -49,13 +52,25 @@ class _Svg:
     def marker(self, engine: str, x: float, y: float) -> None:
         color, card = COLORS[engine][self.mode], self.ink["card"]
         path = {"circle": "M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z", "ring": "M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z", "square": "M-4 -4H4V4H-4Z",
-                "triangle": "M0 -5L5 4H-5Z", "diamond": "M0 -5L5 0L0 5L-5 0Z",
+                "triangle": "M0 -5L5 4H-5Z", "wedge": "M0 5L5 -4H-5Z", "dash": "M-6 -2.5H6V2.5H-6Z", "diamond": "M0 -5L5 0L0 5L-5 0Z",
                 "cross": "M-5 -2H-2V-5H2V-2H5V2H2V5H-2V2H-5Z"}[SHAPES[engine]]
         fill, stroke = (card, color) if SHAPES[engine] == "ring" else (color, card)
         self.lines.append(f'  <path transform="translate({x:.1f} {y:.1f})" d="{path}" fill="{fill}" stroke="{stroke}" stroke-width="2" paint-order="stroke"/>')
 
     def done(self) -> str:
         return "\n".join([*self.lines, "</svg>"]) + "\n"
+
+
+def _legend(names: list[str]) -> tuple[list[tuple[float, float, str]], float]:
+    """Where each name goes, in as many lines as it takes, and the height of the lines after the first."""
+    places, x, y = [], 24.0, 72.0
+    for name in names:
+        width = 32 + 6.4 * len(name)
+        if x + width > WIDTH - 16:
+            x, y = 24.0, y + 18
+        places.append((x, y, name))
+        x += width
+    return places, y - 72
 
 
 def _ticks(largest: float) -> list[float]:
@@ -71,13 +86,12 @@ def _bar(x: float, y: float, width: float, height: float) -> str:
             f"a{r:.1f} {r:.1f} 0 0 1 {-r:.1f} {r:.1f}H{x:.1f}Z")
 
 
-def totals(title: str, subtitle: str, footer: str, groups: list[tuple[str, int, list[Row]]], mode: str) -> str:
+def totals(title: str, subtitle: str, footer: str, groups: list[tuple[str, list[tuple[str, str, float]]]], mode: str) -> str:
     """Horizontal bars at one thread count, with the V1 and V2 files of an engine side by side."""
     left, right, thick = 176, WIDTH - 84, 14
-    shown = [(name, [(engine, files, times[n]) for engine, files, times in rows if n in times]) for name, n, rows in groups]
-    ticks = _ticks(max(seconds for _, rows in shown for *_, seconds in rows))
+    ticks = _ticks(max(seconds for _, rows in groups for *_, seconds in rows))
     places, y = [], 72
-    for name, rows in shown:
+    for name, rows in groups:
         y += 16
         places.append((y, name, None))
         previous = None
@@ -115,18 +129,17 @@ def scaling(title: str, subtitle: str, footer: str, rows: list[Row], mode: str) 
     values = [s for _, _, times in rows for s in times.values()]
     grid = [m * 10.0**e for e in range(-3, 6) for m in (1, 2, 5)]
     low, high = max(t for t in grid if t <= min(values)), min(t for t in grid if t >= max(values))
-    top, bottom, left, gap = 122, 350, 62, 26
+    legend, extra = _legend(list(dict.fromkeys(row[0] for row in rows)))
+    top, bottom, left, gap = 122 + extra, 350 + extra, 62, 26
     width = (WIDTH - left - 26 - gap * (len(panels) - 1)) / len(panels)
-    svg = _Svg(mode, title, subtitle, 426, footer)
+    svg = _Svg(mode, title, subtitle, 426 + extra, footer)
 
     def y(seconds: float) -> float:
         return bottom - math.log(seconds / low) / math.log(high / low) * (bottom - top) if high > low else (top + bottom) / 2
 
-    x_legend = 24.0
-    for engine in dict.fromkeys(row[0] for row in rows):
-        svg.marker(engine, x_legend + 5, 72)
-        svg.text(x_legend + 16, 76, engine, color="muted")
-        x_legend += 34 + 6.3 * len(engine)
+    for x, line, engine in legend:
+        svg.marker(engine, x + 5, line)
+        svg.text(x + 16, line + 4, engine, color="muted")
     for i, (files, lines) in enumerate(panels):
         start = left + i * (width + gap)
         if len(panels) > 1:
@@ -135,7 +148,8 @@ def scaling(title: str, subtitle: str, footer: str, rows: list[Row], mode: str) 
             svg.rule(start, y(tick), start + width, y(tick))
             if i == 0:
                 svg.text(left - 8, y(tick) + 4, f"{tick:g} s", color="subtle", size=10.5, anchor="end")
-        inner = [start + 14 + (width - 28) * (j / (len(counts) - 1) if len(counts) > 1 else 0.5) for j in range(len(counts))]
+        inner = [start + 14 + (width - 28) * (math.log(n / counts[0]) / math.log(counts[-1] / counts[0]) if len(counts) > 1 else 0.5)
+                 for n in counts]
         for n, x in zip(counts, inner):
             svg.text(x, bottom + 17, str(n), color="subtle", size=10.5, anchor="middle")
         svg.text(start + width / 2, bottom + 34, "Threads", color="muted", anchor="middle")
@@ -152,18 +166,19 @@ def queries(title: str, subtitle: str, footer: str, rows: list[tuple[str, str, d
     """Columns for every query. V1 files are lighter than V2 files."""
     names = list(rows[0][2])
     ticks = _ticks(max(ms for *_, times in rows for ms in times.values()) / 1e3)
-    left, right, top, bottom, thick = 46, WIDTH - 22, 96, 318, 5
+    legend, extra = _legend([f"{engine} ({files})" for engine, files, _ in rows])
+    left, right, top, bottom, thick = 46, WIDTH - 22, 96 + extra, 318 + extra, 5
     slot = (right - left) / len(names)
-    svg = _Svg(mode, title, subtitle, 366, footer)
+    if len(rows) * (thick + 1.5) > slot - 3:
+        raise ValueError(f"{title!r} has too many columns: {len(rows)} for each of {len(names)} queries")
+    svg = _Svg(mode, title, subtitle, 366 + extra, footer)
 
     def opacity(files: str) -> float:
         return 0.5 if files == "v1" and any(row[1] == "v2" for row in rows) else 1
 
-    x = 24.0
-    for engine, files, _ in rows:
-        svg.bar(f"M{x:.1f} 66h10v10h-10Z", engine, opacity(files))
-        svg.text(x + 16, 75, f"{engine} ({files})", color="muted")
-        x += 46 + 6.2 * len(f"{engine} ({files})")
+    for (x, line, name), (engine, files, _) in zip(legend, rows):
+        svg.bar(f"M{x:.1f} {line - 6:.1f}h10v10h-10Z", engine, opacity(files))
+        svg.text(x + 16, line + 3, name, color="muted")
     for tick in ticks:
         level = bottom - tick / ticks[-1] * (bottom - top)
         svg.rule(left, level, right, level)

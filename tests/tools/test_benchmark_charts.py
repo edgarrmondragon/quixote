@@ -121,6 +121,19 @@ def test_load_clickbench_rejects_noisy_linux_and_tampered_report(tmp_path):
         charts.load_clickbench(valid, publication=True)
 
 
+def test_a_clickbench_sweep_can_be_drawn_for_its_owner(tmp_path):
+    import publish_benchmarks
+
+    sweep = _write_clickbench_suite(tmp_path / "sweep", dirty=True, threads_list=(64, 16))
+    suite = json.loads((sweep / "suite.json").read_text())
+    suite["rewrite"] = {"parquet_version": "V2", "writer": "duckdb 2.1"}
+    (sweep / "suite.json").write_text(json.dumps(suite))
+    drawing = ET.fromstring(publish_benchmarks.local_chart(sweep, "dark"))
+    texts = " ".join(node.text for node in drawing.iter("{http://www.w3.org/2000/svg}text"))
+    assert "ClickBench by thread count" in texts
+    assert "Parquet V2 files by duckdb 2.1. Source ffffffffff with uncommitted changes." in texts
+
+
 def test_format_comparison_requires_matching_verified_runs(tmp_path):
     sweep = _write_clickbench_suite(tmp_path / "sweep", threads_list=(16,), engines=(
         ("quixote-sql", "0.4.1", 220.0), ("quixote-sql-vortex", "0.4.1", 215.0),

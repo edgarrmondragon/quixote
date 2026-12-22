@@ -18,46 +18,24 @@ ASSETS_DIR = ROOT / "docs" / "user" / "assets"
 
 PALETTES = {
     "light": {
-        "bg": "#ffffff",
         "card_bg": "#fafafa",
         "border": "#e4e4e7",
         "grid": "#e4e4e7",
         "text": "#09090b",
         "muted": "#52525b",
         "subtle": "#71717a",
-        "quixote": "#0f766e",
-        "quixote_text": "#0f766e",
         "quixote-sql": "#0284c7",
         "vortex": "#7c3aed",
-        "quixote_sql_text": "#0369a1",
-        "polars": "#7c3aed",
-        "duckdb": "#52525b",
-        "chdb": "#d97706",
-        "acero": "#71717a",
-        "datafusion": "#a1a1aa",
-        "pill_bg": "#ccfbf1",
-        "pill_text": "#115e59",
     },
     "dark": {
-        "bg": "#09090b",
         "card_bg": "#111114",
         "border": "#27272a",
         "grid": "#27272a",
         "text": "#fafafa",
         "muted": "#d4d4d8",
         "subtle": "#a1a1aa",
-        "quixote": "#2dd4bf",
-        "quixote_text": "#5eead4",
         "quixote-sql": "#38bdf8",
         "vortex": "#a78bfa",
-        "quixote_sql_text": "#7dd3fc",
-        "polars": "#a78bfa",
-        "duckdb": "#a1a1aa",
-        "chdb": "#f59e0b",
-        "acero": "#71717a",
-        "datafusion": "#52525b",
-        "pill_bg": "#134e4a",
-        "pill_text": "#99f6e4",
     },
 }
 
@@ -133,13 +111,12 @@ def _verified_total(path: Path, suite: dict, publication: bool) -> tuple[dict, d
     return report, record, report["total_median_ms"] / 1000.0
 
 
-def load_tpch(directory: Path, *, publication: bool = True, exclude_engines: set[str] | None = None) -> dict:
-    """Validate and load one TPC-H suite.py output directory.
+def load_tpch(directory: Path, *, publication: bool = True, engines: list[str] | None = None) -> dict:
+    """Validate and load one TPC-H suite.py output directory, or some of its engines.
 
     A sweep for publication needs a clean, committed source tree and runs during which
     other processes used at most MAX_OTHER_CPU_SHARE of the cores.
     """
-    excluded = exclude_engines or set()
     suite = json.loads((directory / "suite.json").read_text())
     commit = suite.get("source", {}).get("commit", "")
     dirty = suite.get("source", {}).get("dirty") is not False
@@ -154,13 +131,10 @@ def load_tpch(directory: Path, *, publication: bool = True, exclude_engines: set
     for path in sorted(directory.glob("*-*t.json")):
         if path.stem.endswith((".tmp", ".failed")):
             continue
-        engine_hint = path.stem.rsplit("-", 1)[0]
-        if engine_hint in excluded:
+        if engines and path.stem.rsplit("-", 1)[0] not in engines:
             continue
         report, record, seconds = _verified_total(path, suite, publication)
         engine, threads = report["engine"], report["threads"]
-        if engine in excluded:
-            continue
         if versions.setdefault(engine, report["version"]) != report["version"]:
             raise ValueError(f"{path}: {engine} {report['version']} differs from {versions[engine]} at other thread counts")
         if placements.setdefault(threads, record.get("cpus") or []) != (record.get("cpus") or []):
@@ -173,7 +147,7 @@ def load_tpch(directory: Path, *, publication: bool = True, exclude_engines: set
     missing = sorted(
         r["result"]
         for r in suite.get("runs", [])
-        if r.get("result") and r.get("engine") not in excluded and r["result"] not in present
+        if r.get("result") and (not engines or r.get("engine") in engines) and r["result"] not in present
     )
     if not totals:
         raise ValueError(f"{directory}: no engine reports")
@@ -229,9 +203,8 @@ def _verified_clickbench_total(path: Path, suite: dict, publication: bool) -> tu
     return report, record, report["total_median_ms"] / 1000.0
 
 
-def load_clickbench(directory: Path, *, publication: bool = True, exclude_engines: set[str] | None = None) -> dict:
-    """Validate and load one ClickBench suite.py output directory."""
-    excluded = exclude_engines or set()
+def load_clickbench(directory: Path, *, publication: bool = True, engines: list[str] | None = None) -> dict:
+    """Validate and load one ClickBench suite.py output directory, or some of its engines."""
     suite = json.loads((directory / "suite.json").read_text())
     if suite.get("benchmark") != "clickbench":
         raise ValueError(f"{directory}: not a ClickBench suite directory")
@@ -248,13 +221,10 @@ def load_clickbench(directory: Path, *, publication: bool = True, exclude_engine
     for path in sorted(directory.glob("*-*t.json")):
         if path.stem.endswith((".tmp", ".failed")):
             continue
-        engine_hint = path.stem.rsplit("-", 1)[0]
-        if engine_hint in excluded:
+        if engines and path.stem.rsplit("-", 1)[0] not in engines:
             continue
         report, record, seconds = _verified_clickbench_total(path, suite, publication)
         engine, threads = report["engine"], report["threads"]
-        if engine in excluded:
-            continue
         if versions.setdefault(engine, report["version"]) != report["version"]:
             raise ValueError(f"{path}: {engine} {report['version']} differs from {versions[engine]} at other thread counts")
         cpus = list(record.get("pinned_cpus") or [])
@@ -267,7 +237,7 @@ def load_clickbench(directory: Path, *, publication: bool = True, exclude_engine
     missing = sorted(
         r["result"]
         for r in suite.get("runs", [])
-        if r.get("status") == "ok" and r.get("result") and r.get("engine") not in excluded and r["result"] not in present
+        if r.get("status") == "ok" and r.get("result") and (not engines or r.get("engine") in engines) and r["result"] not in present
     )
     if not totals:
         raise ValueError(f"{directory}: no ClickBench engine reports")
