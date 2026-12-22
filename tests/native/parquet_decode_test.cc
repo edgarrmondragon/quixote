@@ -122,10 +122,10 @@ void DeltaInputs() {
   CHECK((wrapped == std::array{INT32_MIN, INT32_MAX, INT32_MIN}));
   decoder.Reset(unwrapped, 32, 3); decoder.Skip(2); decoder.Read(std::span(wrapped).first(1));
   CHECK(wrapped[0] == INT32_MIN && decoder.remaining() == 0);
-  // It also writes a first UINT32 value of 2^31 without wrapping it.
-  const uint8_t unsigned_first[]{128, 1, 4, 1, 128, 128, 128, 128, 16};
+  // It also writes a first UINT32 value above 2^31 without wrapping it.
+  const uint8_t unsigned_first[]{128, 1, 4, 1, 254, 255, 255, 255, 31};
   decoder.Reset(unsigned_first, 32, 1); decoder.Read(std::span(wrapped).first(1));
-  CHECK(std::bit_cast<uint32_t>(wrapped[0]) == uint32_t{1} << 31);
+  CHECK(std::bit_cast<uint32_t>(wrapped[0]) == UINT32_MAX);
   // No difference of two 32-bit values needs a 34th bit.
   for (std::vector<uint8_t> wire : {
        std::vector<uint8_t>{128, 1, 4, 1, 255, 255, 255, 255, 32},

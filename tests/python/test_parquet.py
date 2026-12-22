@@ -1250,17 +1250,18 @@ def test_duckdb_delta_pages_with_wide_differences(tmp_path, sql_type, values):
 
     path = tmp_path / "duckdb.parquet"
     rows = [v if v is None else v ^ (i % 5) for i in range(700) for v in values]
+    source = pa.table({"pick": pa.array([i % 9 for i in range(len(rows))], pa.int32()),
+                       "v": pa.array(rows, pa.uint32() if sql_type == "UINTEGER" else pa.int64())})
     with duckdb.connect(config={"threads": 1}) as db:
-        db.from_arrow(pa.table({"v": pa.array(rows, pa.int64() if sql_type != "UINTEGER" else pa.uint32())})
-                      ).to_view("source")
-        db.execute(f"COPY (SELECT v::{sql_type} AS v FROM source) TO '{path}' "
-                   "(FORMAT PARQUET, PARQUET_VERSION V2, DICTIONARY_SIZE_LIMIT 1)")
-    assert pq.read_metadata(path).row_group(0).column(0).encodings == ("DELTA_BINARY_PACKED",)
+        db.from_arrow(source).to_view("source")
+        db.execute(f"COPY (SELECT pick, v::{sql_type} AS v FROM source) TO '{path}' "
+                   "(FORMAT PARQUET, PARQUET_VERSION V2, DICTIONARY_SIZE_LIMIT 9)")
+    assert pq.read_metadata(path).row_group(0).column(1).encodings == ("DELTA_BINARY_PACKED",)
     with make_runtime() as runtime, qe.Session(runtime) as session:
         scan = session.scan_parquet(path)
-        assert pa.table(scan.collect()).column(0).to_pylist() == rows
-        assert pa.table(scan.filter(qe.col("v") > 100).collect()).column(0).to_pylist() == [
-            v for v in rows if v is not None and v > 100]
+        assert pa.table(scan.collect())["v"].to_pylist() == rows
+        # Filtering on another column makes the reader step over delta values.
+        assert pa.table(scan.filter(qe.col("pick") == 4).select("v").collect())["v"].to_pylist() == rows[4::9]
 
 
 @pytest.mark.parametrize("encoding", ["PLAIN", "RLE"])
