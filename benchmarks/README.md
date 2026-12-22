@@ -6,10 +6,13 @@
 threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` lists the configurations of the other engines, with
 their settings, what each keeps in memory between queries and a link to its
-documentation. Unless `--engines` says otherwise, the suites run one of them per
-engine. To look at a sweep, draw it by thread count. A chart shows one configuration
-of an engine and names its settings; if the directory holds more, choose with
-`--engines`:
+documentation. One rule holds for all engines: defaults, unless another setting makes
+the engine faster over a whole suite, and never the result of an earlier query.
+Quixote follows it too, so a suite gives it the memory limits and I/O threads of a
+program that sets none. Unless `--engines` says otherwise, the suites run one
+configuration per engine. To look at a sweep, draw it by thread count. A chart shows one
+configuration of an engine and names its settings; if the directory holds more, choose
+with `--engines`:
 
 ```sh
 uv run --no-sync python scripts/publish_benchmarks.py local build/tpch-results/sf10
@@ -20,7 +23,8 @@ stable release that was out by then, and none changes until the sweep is complet
 
 If an engine cannot run a query, `suite.json` records the query and the error, and
 the suite goes on with the next engine. It ends with an error, and running it again
-tries only what is missing.
+tries only what is missing. A result that the suite would measure differently today is
+set aside as `*.failed.json`, at every thread count.
 
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,
@@ -34,6 +38,13 @@ refuses to compare different versions. The one that counts is inside the Python 
 cargo install datafusion-cli --version 56.0.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
+
+If the check fails, find out whether our script is the cause. `bench_client.py --plain`
+runs the same queries through the engine's Python package with nothing of ours
+(`plain_datafusion.py`). If that takes as long as our script, the package is slower than
+the client by itself. Such an engine gets an entry in `EXPLAINED` in `bench_client.py`
+with the numbers and a limit of its own. The entry ends with the version. The usual
+limit stays, because an alarm is a reason to look.
 
 With `--count-reads` a suite also runs each engine once under `strace`, untimed,
 and records how often one query opens a file and reads its footer. That works for
@@ -137,7 +148,7 @@ not trust the result. It needs, for every engine that a page shows:
 - a run with the engine's defaults, so that nobody has to guess what our settings do
 - the same files, cores and settings for everything in one table, and V2 files that
   were made from the V1 files beside them
-- a clean checkout, and other processes on at most 2% of the cores
+- a clean checkout, and other processes on at most half a CPU of the measured socket
 - a review of the settings, kept on the branch and linked from the page
 
 An engine or a set of files without a result needs a `[[gap]]` with the reason.

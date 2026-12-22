@@ -15,12 +15,21 @@ Usage:
 
 The suites run this beside our Python script for the same configuration and
 compare the two (`--check-clients`). It checks every answer as well.
+
+If our script is too slow, `--plain` times the same queries with the engine's Python
+package and nothing of ours (plain_datafusion.py), and shows whether our script is
+the cause. If it is not, the numbers go into EXPLAINED below.
 """
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import importlib
+import json
+import os
 from pathlib import Path
+import statistics
+import subprocess
 import sys
 
 import pyarrow as pa
@@ -38,9 +47,31 @@ from benchmarks.tpch.cpus import stop_children_too
 # 2% and 19% at 64 threads.
 TOTAL_MARGIN, QUERY_MARGIN, SHORTEST_MS = 0.05, 0.30, 100.0
 CLIENTS = {"duckdb": clients.DuckDB, "datafusion": clients.DataFusion}
+PLAIN = {"datafusion": "benchmarks/plain_datafusion.py"}
 
 
-def compare(ours: dict, client: dict) -> dict:
+@dataclass(frozen=True)
+class Explanation:
+    """An alarm that our script did not cause: seconds for the whole suite, measured together."""
+    limit: float  # In place of TOTAL_MARGIN. Close to what was measured, so that a new mistake still shows.
+    script_s: float
+    client_s: float
+    plain_s: float  # The Python package with nothing of ours (--plain).
+    where: str
+
+    def __str__(self) -> str:
+        return (f"the Python package takes as long without our script: script {self.script_s:.2f} s, plain package "
+                f"{self.plain_s:.2f} s, client {self.client_s:.2f} s ({self.where})")
+
+
+# By benchmark, configuration and version. The next version has to pass or be explained again.
+EXPLAINED = {
+    ("clickbench", "datafusion-pushdown", "56.0.0"): Explanation(
+        0.07, script_s=10.82, client_s=10.30, plain_s=10.81, where="64 threads, EPYC 7763"),
+}
+
+
+def compare(benchmark: str, ours: dict, client: dict) -> dict:
     """What a suite records about one engine: both totals, and which queries our script slows down."""
     # A Python package can contain a later version of the engine than its own number says.
     library = ours.get("settings", {}).get("library", ours["version"])
@@ -56,6 +87,7 @@ def compare(ours: dict, client: dict) -> dict:
         raise ValueError(f"{ours['engine']}: the client measured no time at all; use more data")
     slower = sum(mine.values()) / sum(theirs.values()) - 1.0
     queries = sorted(q for q, ms in theirs.items() if ms >= SHORTEST_MS and mine[q] / ms - 1.0 > QUERY_MARGIN)
+    explained = EXPLAINED.get((benchmark, ours["engine"], library)) if slower > TOTAL_MARGIN else None
     return {
         "engine": ours["engine"],
         "threads": ours["threads"],
@@ -65,8 +97,24 @@ def compare(ours: dict, client: dict) -> dict:
         "client_ms": round(sum(theirs.values()), 1),
         "slower": round(slower, 4),
         "slow_queries": queries,
-        "ok": slower <= TOTAL_MARGIN and not queries,
+        **({"explained": str(explained), "limit": explained.limit} if explained else {}),
+        "ok": slower <= (explained.limit if explained else TOTAL_MARGIN) and not queries,
     }
+
+
+def time_plain(engine: str, tables: dict[str, str], queries: dict[int, str], options: dict[str, str],
+               threads: int, runs: int) -> dict:
+    """The times of the engine's Python package in a program that contains nothing of ours."""
+    job = {"threads": threads, "runs": runs, "options": options, "tables": tables,
+           "queries": {f"Q{qid:02d}": sql.strip().rstrip(";") for qid, sql in queries.items()}}
+    done = subprocess.run(["uv", "run", "--no-project", PLAIN[engine]], cwd=REPO_ROOT, input=json.dumps(job), text=True,
+                          stdout=subprocess.PIPE, check=True, env={**os.environ, "TOKIO_WORKER_THREADS": str(threads)})
+    result = json.loads(done.stdout)
+    medians = {query: statistics.median(samples) for query, samples in result["samples_ms"].items()}
+    return {"engine": f"{engine} (Python package, nothing of ours)", "version": result["version"], "threads": threads, "runs": runs,
+            "answers": "not checked", "options": options, "total_median_ms": round(sum(medians.values()), 3),
+            "queries": [{"query": query, "median_ms": round(ms, 3), "samples_ms": [round(x, 3) for x in result["samples_ms"][query]]}
+                        for query, ms in medians.items()]}
 
 
 def normalize(actual: pa.Table, expected: pa.Table, normalize_sql_result) -> pa.Table:
@@ -90,6 +138,7 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--queries", help="Comma-separated query numbers")
     parser.add_argument("--client", type=Path, help="Path to the client")
+    parser.add_argument("--plain", action="store_true", help="Time the engine's Python package without our script, not the client")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     stop_children_too()
@@ -110,6 +159,15 @@ def main() -> None:
         files = harness.hits_parquet_glob(data_dir)
         # DataFusion takes the directory, as in bench_datafusion.py.
         tables = {"hits": files if configuration.engine == "duckdb" else files.removesuffix("*.parquet")}
+    if args.plain:
+        if configuration.engine not in PLAIN:
+            parser.error(f"--plain knows {', '.join(PLAIN)}")
+        chosen = harness.parse_queries(args.queries) or sorted(queries)
+        report = time_plain(configuration.engine, tables, {qid: queries[qid] for qid in chosen}, configuration.options, args.threads, args.runs)
+        print(f"{report['engine']} {report['version']} {args.threads}t: total={report['total_median_ms'] / 1e3:.2f} s")
+        if args.out:
+            args.out.write_text(json.dumps(report, indent=2) + "\n")
+        return
     client = CLIENTS[configuration.engine](tables, args.threads, configuration.options, args.client)
     records = harness.time_queries(
         data_dir,

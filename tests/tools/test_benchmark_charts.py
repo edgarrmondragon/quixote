@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import render_benchmark_charts as charts
+from benchmarks.engines import CONFIGURATIONS
 
 
 def _write_clickbench_suite(
@@ -62,6 +63,7 @@ def _write_clickbench_suite(
                 "total_median_ms": round(sum(q["median_ms"] for q in queries), 3),
                 "summary": {"passed": 43, "failed": 0, "total": 43},
                 "queries": queries,
+                **({"settings": {"options": CONFIGURATIONS[engine].options}} if engine in CONFIGURATIONS else {}),
             }
             fname = f"{engine}-{threads}t.json"
             raw = (json.dumps(report, indent=2) + "\n").encode()

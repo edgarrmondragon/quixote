@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 pa = pytest.importorskip("pyarrow")
 
 from benchmarks import bench_client, clients  # noqa: E402
+from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch import suite  # noqa: E402
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="needs an executable script")
@@ -108,7 +109,7 @@ def test_answers_that_went_through_a_file_are_compared_as_usual():
 ])
 def test_some_runs_cannot_be_compared(ours: dict, client: dict, message: str):
     with pytest.raises(ValueError, match=message):
-        bench_client.compare({**_report("duckdb", Q01=1.0), **ours}, {**_report("duckdb-client", Q01=1.0), **client})
+        bench_client.compare("tpch", {**_report("duckdb", Q01=1.0), **ours}, {**_report("duckdb-client", Q01=1.0), **client})
 
 
 @pytest.mark.parametrize("ours, ok, slow", [
@@ -119,8 +120,30 @@ def test_some_runs_cannot_be_compared(ours: dict, client: dict, message: str):
     ({"Q01": 1000.0, "Q02": 200.0, "Q03": 40.0}, True, []),  # Too short to judge.
 ])
 def test_our_script_may_not_be_slower_than_the_client(ours: dict, ok: bool, slow: list[str]):
-    result = bench_client.compare(_report("duckdb", **ours), _report("duckdb-client", Q01=1000.0, Q02=200.0, Q03=10.0))
+    result = bench_client.compare("tpch", _report("duckdb", **ours), _report("duckdb-client", Q01=1000.0, Q02=200.0, Q03=10.0))
     assert (result["ok"], result["slow_queries"]) == (ok, slow)
+
+
+@pytest.mark.parametrize("benchmark, version, ours_ms, ok, explained", [
+    ("clickbench", "1", 1060.0, True, True),
+    ("clickbench", "1", 1080.0, False, True),  # Something new came on top.
+    ("clickbench", "2", 1060.0, False, False),  # Another version has to be explained again.
+    ("tpch", "1", 1060.0, False, False),
+    ("clickbench", "1", 1040.0, True, False),  # Within the usual limit, so there is nothing to explain.
+])
+def test_an_alarm_can_be_explained_for_one_version_and_suite(monkeypatch, benchmark: str, version: str, ours_ms: float, ok: bool, explained: bool):
+    monkeypatch.setattr(bench_client, "EXPLAINED", {("clickbench", "datafusion", "1"): bench_client.Explanation(
+        0.07, script_s=1.06, client_s=1.0, plain_s=1.07, where="here")})
+    ours, client = ({**_report(engine, Q01=ms), "version": version} for engine, ms in (("datafusion", ours_ms), ("client", 1000.0)))
+    result = bench_client.compare(benchmark, ours, client)
+    assert (result["ok"], "plain package 1.07 s" in result.get("explained", "")) == (ok, explained)
+
+
+def test_every_explanation_rests_on_a_run_without_our_script():
+    for (_, configuration, _), e in bench_client.EXPLAINED.items():
+        assert CONFIGURATIONS[configuration].engine in bench_client.PLAIN
+        # The package alone is as slow as our script, and the limit leaves little room above what we saw.
+        assert e.plain_s >= e.script_s * 0.98 and e.script_s / e.client_s - 1 < e.limit <= e.script_s / e.client_s - 1 + 0.02
 
 
 def test_a_suite_names_the_engines_that_our_scripts_slow_down(tmp_path: Path, monkeypatch):

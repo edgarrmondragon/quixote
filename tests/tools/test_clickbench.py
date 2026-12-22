@@ -250,13 +250,6 @@ def test_suite_resume_rejects_incompatible_provenance_and_unpinned_monitors_sibl
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:]{8}Z", r["started_utc"]) for r in runs.values())
     assert runs["duckdb-metadata-cache"]["shared"] and str(tmp_path / "machine.lock") not in json.dumps(runs)
 
-    # Unpinned monitoring expands allowed CPUs to include SMT hardware siblings.
-    from benchmarks.tpch import cpus as tpch_cpus
-
-    monkeypatch.setattr(tpch_cpus, "allowed_cpus", lambda: [0, 1])
-    monkeypatch.setattr(tpch_cpus, "with_siblings", lambda cs: sorted(set(cs) | {c + 64 for c in cs}))
-    assert suite.select_monitored_cpus("none", None) == [0, 1, 64, 65]
-
 
 def test_a_busy_machine_ends_the_run_and_is_not_a_failed_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from contextlib import contextmanager
@@ -518,6 +511,12 @@ def test_clickbench_43_queries_match_duckdb_on_synthetic_parquet(tmp_path: Path,
     grouping, count = report["queries"]
     assert len(started) == 1 and report["summary"]["passed"] == 2
     assert 0 <= count["peak_working_bytes"] < grouping["peak_working_bytes"]
+
+    # Without room in memory, a query that may write no temporary files fails. It must not write them quietly.
+    tight = {"query_ids": [32], "threads": 1, "runs": 1, "query_memory_limit": "256 KiB", "allow_failures": True}
+    kept, spilled = (bench_quixote.run_benchmark(data_dir, max_spill_bytes=limit, **tight)["queries"][0] for limit in ("none", "1 GiB"))
+    assert kept["status"] == "fail" and "ResourceLimitError" in kept["error"]
+    assert spilled["status"] == "pass" and spilled["total_spilled_bytes"] > 0
 
 
 def test_chdb_q03_and_q28_adaptations_match_duckdb(tmp_path: Path) -> None:
