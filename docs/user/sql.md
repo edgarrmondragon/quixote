@@ -253,9 +253,8 @@ correlated `EXISTS`.
   `TIMESTAMP`). Calendar parts and truncation are computed in UTC.
 - `strftime(ts, format)`, `strptime(text, format)` and `try_strptime` take a
   constant [format](semantics.md#values-and-reductions) with DuckDB's specifiers.
-  `dayname`, `monthname`,
-  `last_day`, `make_date`, `make_time`, `make_timestamp`, `date_add` and
-  `datepart` (`date_part`) are also supported.
+  `dayname`, `monthname`, `last_day`, `make_date`, `make_time`,
+  `make_timestamp`, `date_add` and `datepart` (`date_part`) are also supported.
 - `to_timestamp(seconds)` returns a UTC `TIMESTAMPTZ`. `epoch_ms(n)` turns
   milliseconds into a `TIMESTAMP`, and `epoch_ms(ts)` turns a timestamp into
   milliseconds. It floors, so a time before 1970 stays in its own millisecond;
