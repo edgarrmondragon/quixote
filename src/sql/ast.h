@@ -46,6 +46,7 @@ struct ExprAst;
 struct QueryAst;
 struct WindowAst;
 struct Relation;
+struct OnScope;
 
 enum class ExprKind : uint8_t {
   Column,
@@ -249,6 +250,7 @@ struct QueryAst {
   uint64_t offset = 0;
   uint32_t ast_depth = 1;
   uint32_t nesting = 1;
+  std::shared_ptr<const OnScope> on_scope;  // set only by the planner, for a subquery in ON
 };
 
 struct ExplainAst {
