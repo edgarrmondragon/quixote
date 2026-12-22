@@ -6,8 +6,9 @@
 threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` lists the configurations of the other engines, with
 the settings, what each keeps in memory between queries and a link to its
-documentation. DuckDB and DataFusion run with their defaults and tuned. Compare
-Quixote with the faster one, and show both.
+documentation. DuckDB and DataFusion run with their defaults and tuned. Published
+comparisons use DuckDB with its metadata cache. A chart shows one configuration
+of an engine, names its settings, and refuses input that mixes them.
 
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,

@@ -2,8 +2,8 @@
 
 This is the only place for their settings. Each engine runs with its defaults and
 with the best settings that its documentation offers for repeated queries on
-Parquet files. Results carry the names below. A ratio between Quixote and an
-engine uses its faster configuration.
+Parquet files. Results carry the names below. A comparison that we publish uses
+DuckDB with its metadata cache.
 
 An engine may keep file metadata between queries: footers, schemas, row counts.
 None may keep a result, or which rows passed a filter, from an earlier run.
