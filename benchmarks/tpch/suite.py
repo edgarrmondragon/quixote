@@ -313,6 +313,8 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         ours = args.out_dir / f"{engine}-{threads}t.json"
         if not ours.exists():
             print(f"{engine} has no result at {threads} threads, so its client has nothing to be compared with", flush=True)
+            checks.pop(engine, None)
+            save()
             continue
         digest = hashlib.sha256(ours.read_bytes()).hexdigest()
         if checks.get(engine, {}).get("script_sha256") == digest:
@@ -351,10 +353,16 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
     recorded = manifest.setdefault("file_reads", {})
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
-        if recorded.get(engine, {}).get("threads") == threads or engine.startswith(UNTRACED_ENGINES):
+        if engine.startswith(UNTRACED_ENGINES):
             continue
-        if not (args.out_dir / f"{engine}-{threads}t.json").exists():  # It ran into the time limit, which strace has not.
+        timed = args.out_dir / f"{engine}-{threads}t.json"
+        if not timed.exists():  # It failed or ran into the time limit, which strace has not.
             print(f"{engine} has no result at {threads} threads, so its reads are not counted", flush=True)
+            recorded.pop(engine, None)
+            save()
+            continue
+        digest = hashlib.sha256(timed.read_bytes()).hexdigest()
+        if recorded.get(engine, {}).get("script_sha256") == digest:
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)
@@ -377,7 +385,7 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
             report.unlink(missing_ok=True)
         out = directory / f"{engine}.json"
         out.write_text(json.dumps(counts, indent=1) + "\n")
-        recorded[engine] = {"threads": threads, **file_reads.summarize(counts), "result": f"reads/{out.name}",
+        recorded[engine] = {"threads": threads, "script_sha256": digest, **file_reads.summarize(counts), "result": f"reads/{out.name}",
                             "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
         save()
         print(f"{engine}: {recorded[engine]['most_footers']}", flush=True)

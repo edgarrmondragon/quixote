@@ -383,6 +383,8 @@ def main() -> None:
             ):
                 print(f"skipping completed {out.name}", flush=True)
                 continue
+            if out.exists():  # If the engine fails now, nothing may take this for its result.
+                out.replace(out.with_name(f"{out.stem}.failed{out.suffix}"))
 
             cmd, extra_env = engine_command(engine, args, threads, out)
             if args.pin == "physical":

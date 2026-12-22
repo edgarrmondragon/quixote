@@ -678,10 +678,12 @@ def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(tmp_path: Path, 
     monkeypatch.setattr(sys, "argv", ["suite.py", "--data-dir", str(data), "--out-dir", str(out), "--engines", f"{broken},{sound}",
                                       "--threads", "1", "--runs", "1", "--pin", "none"])
     for _ in range(2):  # Running it again retries the failed engine and keeps one record of it.
+        out.mkdir(exist_ok=True)
+        (out / f"{broken}-1t.json").write_text("{}")  # An earlier result that no longer counts.
         with pytest.raises(SystemExit, match=f"{broken} at 1 threads failed"):
             suite.main()
         runs = {r["engine"]: r for r in json.loads((out / "suite.json").read_text())["runs"]}
-        assert runs[broken]["status"] == "failed" and "result" not in runs[broken]
+        assert runs[broken]["status"] == "failed" and "result" not in runs[broken] and not (out / f"{broken}-1t.json").exists()
         assert runs[broken]["error"] == "ValueError: cannot read x.parquet Query Q02 failed."
         assert runs[sound]["result"] == f"{sound}-1t.json" and (out / f"{sound}-1t.json").exists()
     assert len(json.loads((out / "suite.json").read_text())["runs"]) == 2
