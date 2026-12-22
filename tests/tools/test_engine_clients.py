@@ -1,0 +1,98 @@
+"""How we run the engines' own clients, with small stand-ins for the real programs."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+pa = pytest.importorskip("pyarrow")
+
+from benchmarks import bench_client, clients  # noqa: E402
+from benchmarks.tpch import suite  # noqa: E402
+
+posix = pytest.mark.skipif(sys.platform == "win32", reason="needs an executable script")
+
+CLICKHOUSE = """#!{python}
+import re, sys
+import pyarrow as pa
+script = open(sys.argv[sys.argv.index("--queries-file") + 1]).read()
+answer = pa.table({{"n": [7]}})
+for number, statement in enumerate(script.splitlines()):
+    if "broken" in statement:
+        sys.exit("Code: 62. DB::Exception: Syntax error")
+    if target := re.search("INTO OUTFILE '([^']+)'", statement):
+        with pa.OSFile(target[1], "wb") as f, pa.ipc.new_file(f, answer.schema) as w:
+            w.write_table(answer)
+    if "silent" not in statement:
+        print(f"{{number}}.125", file=sys.stderr)
+"""
+
+
+@pytest.fixture
+def clickhouse(tmp_path: Path) -> clients.ClickHouse:
+    path = tmp_path / "clickhouse"
+    path.write_text(CLICKHOUSE.format(python=sys.executable))
+    os.chmod(path, 0o755)
+    return clients.ClickHouse({"a": "/data/a.parquet", "b": "/data/b.parquet"}, 2, {}, path)
+
+
+@posix
+def test_times_belong_to_the_runs_after_the_checked_answer(clickhouse: clients.ClickHouse):
+    answer, times = clickhouse.measure("SELECT 7 AS n", runs=2)
+    assert answer.to_pydict() == {"n": [7]}
+    # Statements 0 and 1 create the views and 2 saves the answer.
+    assert times == [3125.0, 4125.0]
+
+
+@posix
+def test_a_failed_or_untimed_statement_is_an_error(clickhouse: clients.ClickHouse):
+    with pytest.raises(RuntimeError, match="Syntax error"):
+        clickhouse.measure("SELECT broken", runs=1)
+    with pytest.raises(RuntimeError, match="clickhouse failed"):
+        clickhouse.measure("SELECT silent", runs=1)
+
+
+def _report(engine: str, **milliseconds: float) -> dict:
+    return {"engine": engine, "threads": 8, "version": "1",
+            "queries": [{"query": query, "median_ms": ms} for query, ms in milliseconds.items()]}
+
+
+@pytest.mark.parametrize("ours, ok, slow", [
+    ({"Q01": 1000.0, "Q02": 200.0, "Q03": 10.0}, True, []),
+    ({"Q01": 1040.0, "Q02": 200.0, "Q03": 10.0}, True, []),
+    ({"Q01": 1100.0, "Q02": 200.0, "Q03": 10.0}, False, []),  # 8% slower in total.
+    ({"Q01": 900.0, "Q02": 280.0, "Q03": 10.0}, False, ["Q02"]),  # Faster in total, but not in Q02.
+    ({"Q01": 1000.0, "Q02": 200.0, "Q03": 40.0}, True, []),  # Too short to judge.
+])
+def test_our_script_may_not_be_slower_than_the_client(ours: dict, ok: bool, slow: list[str]):
+    result = bench_client.compare(_report("duckdb", **ours), _report("duckdb-client", Q01=1000.0, Q02=200.0, Q03=10.0))
+    assert (result["ok"], result["slow_queries"]) == (ok, slow)
+
+
+def test_a_suite_names_the_engines_that_our_scripts_slow_down(tmp_path: Path, monkeypatch):
+    client_ms = {"duckdb": 1000.0, "datafusion": 800.0}
+    for engine in ("duckdb", "datafusion", "chdb"):
+        (tmp_path / f"{engine}-8t.json").write_text(json.dumps(_report(engine, Q01=1000.0)))
+
+    def run(cmd: list[str], env: dict, timeout: float | None) -> bool:
+        engine, out = (cmd[cmd.index(option) + 1] for option in ("--configuration", "--out"))
+        path = suite.REPO_ROOT / out
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(_report(f"{engine}-client", Q01=client_ms.pop(engine))))
+        return True
+
+    monkeypatch.setattr(suite, "run_engine", run)
+    args = argparse.Namespace(out_dir=tmp_path, data_dir=tmp_path, runs=3, queries=None, numa_node=0, lock=None,
+                              max_background_cpus=None, settle_timeout=1.0)
+    manifest: dict = {}
+    for _ in range(2):  # The second time, a resumed suite runs no client again.
+        assert suite.check_clients("tpch", ["duckdb", "datafusion", "chdb"], 8, args, [], manifest, lambda: None) == [
+            "datafusion"]
+    assert manifest["client_checks"]["datafusion"]["slower"] == 0.25
+    assert set(manifest["client_checks"]) == {"duckdb", "datafusion"}

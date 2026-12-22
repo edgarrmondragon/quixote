@@ -25,7 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks import clickhouse
+from benchmarks import clickhouse, clients
+from benchmarks.engines import CONFIGURATIONS, configurations_of
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
@@ -36,15 +37,17 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--queries", help="Comma-separated query numbers, e.g. 1,6")
-    parser.add_argument("--client", type=Path, default=clickhouse.CLIENT, help="Path to the clickhouse binary")
+    parser.add_argument("--configuration", choices=configurations_of("clickhouse"), default="clickhouse-local",
+                        help="Settings from benchmarks/engines.py")
+    parser.add_argument("--client", type=Path, help="Path to the clickhouse binary")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
     data_dir = args.data_dir.resolve()
     queries = clickhouse.tpch_queries()
-    settings = f"max_threads={args.threads}, join_use_nulls=1, {clickhouse.RULES}"
+    options = {"join_use_nulls": "1", **CONFIGURATIONS[args.configuration].options}
     views = {table: (data_dir / "tables" / f"{table}.parquet").as_posix() for table in TPCH_TABLES}
-    local = clickhouse.Local(args.client, views, settings)
+    local = clients.ClickHouse(views, args.threads, options, args.client)
     records = harness.time_queries(
         data_dir,
         measure=lambda qid, runs: local.measure(queries[qid], runs),
@@ -53,13 +56,13 @@ def main() -> None:
         normalize=harness.normalize_sql_result,
     )
     report = harness.build_report(
-        engine="clickhouse-local",
+        engine=args.configuration,
         version=local.version(),
         data_dir=data_dir,
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"query_settings": settings, "q08_double_denominator": True},
+        settings={"query_settings": local.settings, "q08_double_denominator": True},
     )
     harness.write_report(report, args.out)
 

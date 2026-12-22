@@ -243,7 +243,8 @@ def test_suite_resume_rejects_incompatible_provenance_and_unpinned_monitors_sibl
         check=True,
     )
     cached = json.loads((out_dir / "duckdb-metadata-cache-2t.json").read_text())
-    assert (cached["engine"], cached["settings"]["parquet_metadata_cache"]) == ("duckdb-metadata-cache", True)
+    assert cached["engine"] == "duckdb-metadata-cache"
+    assert cached["settings"]["options"] == {"parquet_metadata_cache": "true"}
     runs = {r["engine"]: r for r in json.loads((out_dir / "suite.json").read_text())["runs"]}
     assert set(runs) == {"duckdb", "duckdb-metadata-cache"}
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:]{8}Z", r["started_utc"]) for r in runs.values())

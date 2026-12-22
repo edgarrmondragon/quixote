@@ -34,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks import clickhouse
+from benchmarks.engines import CONFIGURATIONS, configurations_of
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
@@ -46,6 +47,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--configuration", choices=configurations_of("chdb"), default="chdb",
+                        help="Settings from benchmarks/engines.py")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--queries", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--out", type=Path)
@@ -53,7 +56,8 @@ def main() -> None:
 
     data_dir = args.data_dir.resolve()
     queries = clickhouse.tpch_queries()
-    settings = f"max_threads={args.threads}, join_use_nulls=1, {clickhouse.RULES}"
+    options = {"max_threads": args.threads, "join_use_nulls": "1", **CONFIGURATIONS[args.configuration].options}
+    settings = ", ".join(f"{k} = {v}" for k, v in options.items())
 
     sess = chdb_session.Session()
     try:
@@ -72,7 +76,7 @@ def main() -> None:
         sess.close()
 
     report = harness.build_report(
-        engine="chdb",
+        engine=args.configuration,
         version=importlib.metadata.version("chdb"),
         data_dir=data_dir,
         threads=args.threads,

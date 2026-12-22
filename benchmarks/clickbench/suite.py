@@ -45,7 +45,7 @@ from benchmarks.tpch.cpus import (
     wait_until_quiet,
 )
 from benchmarks.tpch.harness import dataset_origin
-from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
+from benchmarks.tpch.suite import check_clients, host_environment, source_revision, stop_with_engine
 
 DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
@@ -86,7 +86,8 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
             cmd.append("--open-scans")
     elif engine in CONFIGURATIONS:
         config = CONFIGURATIONS[engine]
-        cmd = ["uv", "run", "--no-project", f"benchmarks/clickbench/bench_{config.engine}.py", *common, *config.flags]
+        cmd = ["uv", "run", "--no-project", f"benchmarks/clickbench/bench_{config.engine}.py", *common,
+               "--configuration", engine]
         if config.engine == "datafusion":
             env["TOKIO_WORKER_THREADS"] = str(threads)
     else:
@@ -295,6 +296,9 @@ def main() -> None:
     parser.add_argument("--lock", type=Path, default=None,
                         help="Share the machine: hold this lock file only while queries run, and let other "
                              "benchmarks that use it run between queries")
+    parser.add_argument("--check-clients", action="store_true",
+                        help="Also time DuckDB and DataFusion through their own clients at the highest thread count, "
+                             "and fail if our scripts are slower (benchmarks/README.md)")
     args = parser.parse_args()
     stop_with_engine()
 
@@ -446,6 +450,10 @@ def main() -> None:
     summary = summarize(args.out_dir)
     (args.out_dir / "summary.md").write_text(summary)
     print("\n" + summary, flush=True)
+    if args.check_clients:
+        top = max(thread_counts)
+        if slowed := check_clients("clickbench", engines, top, args, cores[:top], manifest, save_manifest):
+            parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
 
 
 if __name__ == "__main__":

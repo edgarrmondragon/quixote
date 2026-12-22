@@ -30,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks import duckdb_client
+from benchmarks.engines import CONFIGURATIONS, configurations_of
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
@@ -45,18 +46,20 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--queries", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--memory-limit", help="DuckDB memory_limit, e.g. 64GB (default: DuckDB's own)")
-    parser.add_argument("--parquet-metadata-cache", action="store_true",
-                        help="Set parquet_metadata_cache so repeated queries reuse Parquet footers")
+    parser.add_argument("--configuration", choices=configurations_of("duckdb"), default="duckdb",
+                        help="Settings from benchmarks/engines.py")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
     data_dir = args.data_dir.resolve()
+    options = CONFIGURATIONS[args.configuration].options
     with tempfile.TemporaryDirectory(prefix="tpch-duckdb-") as scratch:
-        config = {"threads": str(args.threads), "temp_directory": scratch,
-                  "parquet_metadata_cache": args.parquet_metadata_cache}
+        config = {"threads": str(args.threads), "temp_directory": scratch}
         if args.memory_limit:
             config["memory_limit"] = args.memory_limit
         with duckdb.connect(":memory:", config=config) as con:
+            for name, value in options.items():
+                con.execute(f"SET {name} = {value}")
             con.install_extension("tpch")
             con.load_extension("tpch")
             sql = dict(con.execute("SELECT query_nr, query FROM tpch_queries()").fetchall())
@@ -72,14 +75,13 @@ def main() -> None:
                 normalize=harness.normalize_sql_result,
             )
     report = harness.build_report(
-        engine="duckdb-metadata-cache" if args.parquet_metadata_cache else "duckdb",
+        engine=args.configuration,
         version=duckdb.__version__,
         data_dir=data_dir,
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"memory_limit": args.memory_limit,
-                  "parquet_metadata_cache": args.parquet_metadata_cache},
+        settings={"memory_limit": args.memory_limit, "options": options},
     )
     harness.write_report(report, args.out)
 

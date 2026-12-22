@@ -9,9 +9,21 @@ the settings, what each keeps in memory between queries and a link to its
 documentation. DuckDB and DataFusion run with their defaults and tuned. Compare
 Quixote with the faster one, and show both.
 
-chDB and `clickhouse-local` are the same engine. The chDB library is a slower
-build, so its times do not stand for ClickHouse. The suites expect ClickHouse's
-own client at `build/clients/clickhouse`:
+Our scripts call an engine from Python, and such a call can slow it down. With
+`--check-clients` a suite also runs each query through the engine's own client,
+at the highest thread count. It records both times in `suite.json` and fails if
+our script is more than 5% slower in total, or 30% for a query of 100 ms or
+more. DuckDB's client comes from PyPI. DataFusion's has to be built once:
+
+```sh
+cargo install datafusion-cli --version 55.0.0 --locked --root build/clients
+ln -s bin/datafusion-cli build/clients/datafusion-cli
+```
+
+Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
+client. chDB is the same engine in a Python library, but a slower build, so its
+times do not stand for ClickHouse. The suites expect the client at
+`build/clients/clickhouse`:
 
 ```sh
 mkdir -p build/clients && cd build/clients
@@ -52,7 +64,7 @@ directory. Pass the new directory as `--data-dir` to any runner.
 uv run --no-project benchmarks/prepare_parquet.py \
   --data-dir build/tpch-data/sf10 --out-dir build/tpch-data/sf10-v2 --threads 16
 uv run --no-project benchmarks/tpch/bench_duckdb.py \
-  --data-dir build/tpch-data/sf10-v2 --parquet-metadata-cache --out duckdb-v2.json
+  --data-dir build/tpch-data/sf10-v2 --configuration duckdb-metadata-cache --out duckdb-v2.json
 ```
 
 The manifest of the new directory records each column's encodings and size

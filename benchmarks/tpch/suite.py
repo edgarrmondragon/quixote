@@ -21,6 +21,7 @@ commands). The other engines run as uv scripts with pinned versions.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -36,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks import prepare_vortex
+from benchmarks import bench_client, prepare_vortex
 from benchmarks.engines import CONFIGURATIONS
 from benchmarks.tpch import harness
 from benchmarks.tpch.cpus import (
@@ -89,7 +90,8 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
         env["POLARS_MAX_THREADS"] = str(threads)
     elif engine in CONFIGURATIONS:
         config = CONFIGURATIONS[engine]
-        cmd = ["uv", "run", "--no-project", f"benchmarks/tpch/bench_{config.engine}.py", *common, *config.flags]
+        cmd = ["uv", "run", "--no-project", f"benchmarks/tpch/bench_{config.engine}.py", *common,
+               "--configuration", engine]
         if config.engine == "datafusion":
             env["TOKIO_WORKER_THREADS"] = str(threads)
     elif engine == "acero":
@@ -255,6 +257,42 @@ def stop_with_engine() -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
 
 
+def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
+                  manifest: dict, save: Callable[[], None]) -> list[str]:
+    """Time each engine through its own client too. Returns the engines that our script slows down."""
+    checks = manifest.setdefault("client_checks", {})
+    for engine in engines:
+        if engine not in CONFIGURATIONS or CONFIGURATIONS[engine].engine not in bench_client.CLIENTS:
+            continue
+        ours = args.out_dir / f"{engine}-{threads}t.json"
+        digest = hashlib.sha256(ours.read_bytes()).hexdigest()
+        if checks.get(engine, {}).get("script_sha256") == digest:
+            continue
+        # Not beside the engine reports, which the charts read.
+        out = args.out_dir / "clients" / ours.name
+        cmd = ["uv", "run", "--no-project", "benchmarks/bench_client.py", "--benchmark", benchmark,
+               "--data-dir", _shown(args.data_dir), "--configuration", engine, "--threads", str(threads),
+               "--runs", str(args.runs), "--out", _shown(out)]
+        if args.queries:
+            cmd.extend(["--queries", args.queries])
+        if pinned:
+            cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
+        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+        if args.lock:
+            env.update(turn_environment(args.lock, args.max_background_cpus, args.settle_timeout))
+        else:
+            wait_until_quiet(monitored_cpus(pinned), args.max_background_cpus, args.settle_timeout)
+        print(f"== {engine} {threads}t through its own client", flush=True)
+        run_engine(cmd, env, None)
+        raw = out.read_bytes()
+        checks[engine] = {**bench_client.compare(json.loads(ours.read_text()), json.loads(raw)),
+                          "command": cmd, "script_sha256": digest,
+                          "result": f"clients/{out.name}", "sha256": hashlib.sha256(raw).hexdigest()}
+        save()
+        print(f"{engine}: our script {checks[engine]['slower']:+.1%} against the client", flush=True)
+    return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
+
+
 def is_recorded_report(path: Path, engine: str, threads: int, manifest: dict) -> bool:
     """True when `path` is a complete report that the manifest records exactly once, unchanged."""
     if not is_complete_report(path, engine, threads):
@@ -293,7 +331,11 @@ def main() -> None:
     parser.add_argument("--lock", type=Path, default=None,
                         help="Share the machine: hold this lock file only while queries run, and let other "
                              "benchmarks that use it run between queries")
+    parser.add_argument("--check-clients", action="store_true",
+                        help="Also time DuckDB and DataFusion through their own clients at the highest thread count, "
+                             "and fail if our scripts are slower (benchmarks/README.md)")
     args = parser.parse_args()
+    args.queries = None
     stop_with_engine()
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus needs /proc/stat to measure other processes, "
@@ -432,6 +474,10 @@ def main() -> None:
                     record.update(benchmark_cpu_s=turns["cpu_s"], other_cpu_s=turns["other_cpu_s"])
             manifest["runs"].append(record)
             save_manifest()
+    if args.check_clients:
+        top = max(thread_counts)
+        if slowed := check_clients("tpch", engines, top, args, cores[:top], manifest, save_manifest):
+            parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
 
 
 if __name__ == "__main__":

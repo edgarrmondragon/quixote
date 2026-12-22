@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmarks.engines import CONFIGURATIONS, configurations_of
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
@@ -62,18 +63,17 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--queries", help="Comma-separated query numbers, e.g. 1,6")
-    parser.add_argument("--pushdown-filters", action="store_true")
-    parser.add_argument("--metadata-cache-limit", help="Memory for footers, e.g. 4G (default: DataFusion's own, 50M)")
+    parser.add_argument("--configuration", choices=configurations_of("datafusion"), default="datafusion",
+                        help="Settings from benchmarks/engines.py")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
     data_dir = args.data_dir.resolve()
     cfg = datafusion.SessionConfig().with_target_partitions(args.threads)
-    if args.pushdown_filters:
-        cfg = cfg.set("datafusion.execution.parquet.pushdown_filters", "true")
     ctx = datafusion.SessionContext(cfg)
-    if args.metadata_cache_limit:
-        ctx.sql(f"SET datafusion.runtime.metadata_cache_limit = '{args.metadata_cache_limit}'").collect()
+    options = CONFIGURATIONS[args.configuration].options
+    for name, value in options.items():
+        ctx.sql(f"SET {name} = {value}").collect()
     for table in TPCH_TABLES:
         ctx.register_parquet(table, str(data_dir / "tables" / f"{table}.parquet"))
     queries = {
@@ -89,15 +89,14 @@ def main() -> None:
         normalize=harness.normalize_sql_result,
     )
     report = harness.build_report(
-        engine="datafusion-tuned" if args.pushdown_filters or args.metadata_cache_limit else "datafusion",
+        engine=args.configuration,
         version=datafusion.__version__,
         data_dir=data_dir,
         threads=args.threads,
         runs=args.runs,
         records=records,
         settings={
-            "pushdown_filters": args.pushdown_filters,
-            "metadata_cache_limit": args.metadata_cache_limit,
+            "options": options,
             "tokio_worker_threads": os.environ.get("TOKIO_WORKER_THREADS"),
         },
     )

@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks.clickbench import harness
+from benchmarks.engines import CONFIGURATIONS, configurations_of
 from benchmarks.clickbench.spec import query_sql
 
 
@@ -59,11 +60,12 @@ def chdb_query_sql(qid: int) -> str:
 
 
 def main() -> None:
-    from benchmarks import clickhouse
     from chdb import session as chdb_session
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--configuration", choices=configurations_of("chdb"), default="chdb",
+                        help="Settings from benchmarks/engines.py")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--queries", help="Comma-separated query numbers or ranges, e.g. 0-10,20,28")
     parser.add_argument("--allow-failures", action="store_true")
@@ -72,7 +74,7 @@ def main() -> None:
 
     data_dir = args.data_dir.resolve()
     hits_glob = harness.hits_parquet_glob(data_dir).replace("'", "''")
-    settings = f"max_threads={args.threads}, {clickhouse.RULES}"
+    settings = ", ".join(f"{k} = {v}" for k, v in {"max_threads": args.threads, **CONFIGURATIONS[args.configuration].options}.items())
 
     sess = chdb_session.Session()
     try:
@@ -93,7 +95,7 @@ def main() -> None:
         sess.close()
 
     report = harness.build_report(
-        engine="chdb",
+        engine=args.configuration,
         version=importlib.metadata.version("chdb"),
         data_dir=data_dir,
         threads=args.threads,
