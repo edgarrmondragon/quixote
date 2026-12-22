@@ -198,14 +198,15 @@ void RefuseOuterAggregates(const ExprAst& ast, const OuterReads& reads, const Do
     for (const auto& a : ast.args) RefuseOuterAggregates(a, reads, domain);
     return;
   }
-  bool own = false, outer = false;
+  bool own = false;
+  const ExprAst* outer = nullptr;
   ForEachColumn(ast, [&](const ExprAst& c) {
-    outer = outer || domain.names.contains(c.physical);
+    if (domain.names.contains(c.physical)) outer = &c;
     own = own || ScopeHas(reads.own, c);  // current_date without parentheses is neither
   });
   if (outer && !own) {
-    Fail(ast.pos, "an aggregate that reads only columns of the outer query belongs to the outer query, "
-                  "which is not supported", ErrorCode::NotImplemented);
+    Fail(ast.pos, "an aggregate that reads only columns of the outer query, such as '" + outer->text +
+                      "' here, belongs to the outer query, which is not supported", ErrorCode::NotImplemented);
   }
 }
 
@@ -447,8 +448,8 @@ struct KeyedTable {
 std::optional<KeyedTable> PlanKeyedTable(PlannerState& st, const TableRefAst& ref, Relation& left, OuterScope& scope) {
   const auto& sub = *ref.subquery;
   if (!std::holds_alternative<SelectAst>(sub.body)) return std::nullopt;
-  auto& from = st.laterals[ref.subquery].from;
-  const auto find_reads = [&] { return FindOuterReads(sub, *from, left.columns, false); };
+  auto& from = st.subquery_facts[ref.subquery].from;
+  const auto find_reads = [&] { return FindOuterReads(st, sub, *from, left.columns); };
   if (from && find_reads().columns.empty()) return std::nullopt;  // before its WITH is planned for nothing
   const CteScope ctes = scope.PlanCtes(sub);
   if (!from) {
@@ -551,7 +552,7 @@ Relation PlanLateralJoin(PlannerState& st, const TableRefAst& join, const WhereC
   const auto& lateral = FirstTable(*join.right);
   // A condition on `left` alone removes rows before the subquery is planned for them. Whether it
   // is one is certain only once the names of both sides are known. If it was not, plan again.
-  bool& may_push = st.laterals[lateral.subquery].push_conditions;
+  bool& may_push = st.subquery_facts[lateral.subquery].push_conditions;
   for (;;) {
     const bool push = may_push;
     std::vector<ExprAst> below;
@@ -564,7 +565,7 @@ Relation PlanLateralJoin(PlannerState& st, const TableRefAst& join, const WhereC
     std::optional<KeyedTable> table;
     std::shared_ptr<TableRefAst> right;
     {
-      OuterScope scope(st, left_names, *lateral.subquery);
+      OuterScope scope(st, left_names, *lateral.subquery, true);
       table = PlanKeyedTable(st, lateral, left, scope);
       TableRefAst derived = lateral;
       derived.lateral = false;
@@ -595,10 +596,14 @@ Relation PlanLateralJoin(PlannerState& st, const TableRefAst& join, const WhereC
   }
 }
 
-OuterScope::OuterScope(PlannerState& st, const std::vector<ColumnRef>& columns, const QueryAst& sub)
+OuterScope::OuterScope(PlannerState& st, const std::vector<ColumnRef>& columns, const QueryAst& sub, bool lateral)
     : OuterScope(st, columns, std::holds_alternative<SetOpAst>(sub.body)    ? "in a set operation"
                               : std::holds_alternative<ValuesAst>(sub.body) ? "in VALUES"
-                                                                            : "") {}
+                                                                            : "",
+                 false) {
+  if (!lateral) st.outer_scopes.back().select = st.select;
+  if (const auto* sel = std::get_if<SelectAst>(&sub.body)) select_.emplace(st, *sel);
+}
 
 CteScope OuterScope::PlanCtes(const QueryAst& sub) {
   struct Reader {
