@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "check.h"
+#include "failing_new.h"
 #include "quixote/adbc.h"
 #include "quixote/error.h"
 #include "quixote/sql.h"
@@ -312,6 +313,28 @@ void ReleaseTest() {
   CHECK(alive == 0);
 }
 
+// Without memory for the list of nodes to free, a deep tree may leak but not crash.
+void ReleaseWithoutMemoryTest() {
+  // Keeps the nodes that leak reachable, so that a leak checker accepts them.
+  static auto& nodes = *new std::vector<const Node*>;
+  for (int depth : {10, 100'000}) {
+    int alive = 0;
+    detail::TreePtr<Node> root;
+    for (int i = 0; i < depth; ++i) {
+      auto parent = std::make_shared<Node>(alive);
+      parent->left = std::move(root);
+      nodes.push_back(parent.get());
+      root = std::move(parent);
+    }
+    const int failures = FailedNewCount();
+    FailNewAfter(0);
+    root.reset();
+    FailNewAfter(-1);
+    CHECK(FailedNewCount() > failures);
+    CHECK(depth == 10 ? alive == 0 : alive < depth);
+  }
+}
+
 void StackLeftTest() {
   // A system may round the size up or put its own data on the stack.
   const size_t left = detail::StackLeft();
@@ -332,6 +355,7 @@ void StackLeftTest() {
 int main() {
   OnSmallStack(StackLeftTest);
   OnSmallStack(ReleaseTest);
+  OnSmallStack(ReleaseWithoutMemoryTest);
   OnSmallStack(SessionTest);
   OnSmallStack(AdbcTest);
   return 0;
