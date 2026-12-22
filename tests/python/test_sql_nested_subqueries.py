@@ -100,7 +100,7 @@ def test_repeated_subqueries_have_a_limit(session, level):
         return sql
 
     assert session.sql(nested(6)).collect().num_rows == X.num_rows
-    with pytest.raises(ValueError, match="repeats its subqueries too often"):
+    with pytest.raises(ValueError, match="more than 20000 SELECTs to plan.*temporary table"):
         with_large_stack(lambda: session.sql(nested(24)))
 
 

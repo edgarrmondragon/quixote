@@ -2046,8 +2046,8 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
                          DomainRows* rows = nullptr) {
   PlannedSelect planned(st, sel);
   if (++st.planned_selects > kMaxPlannedSelects) {
-    Fail(sel.pos, "the statement repeats its subqueries too often: more than " + std::to_string(kMaxPlannedSelects) +
-                      " SELECTs to plan; each use of an alias plans its subquery again");
+    Fail(sel.pos, "the statement has more than " + std::to_string(kMaxPlannedSelects) + " SELECTs to plan, because "
+                  "each use of an alias repeats its subquery; store the result of an inner subquery in a temporary table");
   }
   // 1. Plan FROM, pushing non-subquery WHERE conjuncts into contiguous inner/comma join regions ONLY.
   Relation rel = [&]() {

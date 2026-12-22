@@ -321,7 +321,7 @@ range in string-literal `date_diff` or sub-day `INTERVAL` folding.
   query in parentheses.
 - An alias stands for its expression, so using it repeats the work. A statement in
   which this gives more than 20,000 `SELECT`s, through nested subqueries, is an
-  error.
+  error. Store the result of an inner subquery in a temporary table.
 
 Not supported yet: an outer query's alias inside a subquery, as in
 `SELECT k AS a, (SELECT max(w) FROM u WHERE u.k = a) FROM t`.
