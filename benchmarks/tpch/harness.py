@@ -8,6 +8,7 @@ JSON shape so `suite.py` and the chart renderer can read every engine alike.
 from __future__ import annotations
 
 from collections.abc import Callable
+import contextlib
 import hashlib
 import json
 import os
@@ -128,6 +129,16 @@ def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> li
     return samples_ms
 
 
+@contextlib.contextmanager
+def naming_failure(query: str):
+    """Add the query to an engine's error. The suites record the end of what a failed runner says."""
+    try:
+        yield
+    except Exception as exc:
+        exc.add_note(f"Query {query} failed.")
+        raise
+
+
 def time_queries(
     data_dir: Path,
     execute: Callable[[int], pa.Table] | None = None,
@@ -152,7 +163,7 @@ def time_queries(
     for qid in selected:
         qname = f"Q{qid:02d}"
         golden = pq.read_table(data_dir / "golden" / f"q{qid:02d}.parquet")
-        with turns.query(last=qid == selected[-1]) as turn:
+        with turns.query(last=qid == selected[-1]) as turn, naming_failure(qname):
             warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
             actual = normalize(warm, golden) if normalize else warm
             cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)

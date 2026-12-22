@@ -206,6 +206,7 @@ def test_suite_is_complete_report_rejects_failed_or_unnormalized(tmp_path: Path)
         "file_format": "parquet",
         "open_scans": False,
         "primary_keys": False,
+        "one_runtime": True,
         "version": "0.1.0a1",
         "threads": 8,
         "total_median_ms": 46191.4,
@@ -236,7 +237,7 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
     from benchmarks.tpch.suite import is_complete_report
 
     path = tmp_path / "report.json"
-    report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False,
+    report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False, "one_runtime": True,
               "frontend": "sql", "file_format": "parquet", "summary": {"passed": 22, "failed": 0, "simd_ok": True}}
     accepted = {}
     for engine in ("quixote-sql-open", "quixote-sql-open-keys"):
@@ -245,7 +246,7 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
             accepted[engine, keys] = is_complete_report(path, engine, 8)
     assert accepted == {("quixote-sql-open", False): True, ("quixote-sql-open", True): False,
                         ("quixote-sql-open-keys", False): False, ("quixote-sql-open-keys", True): True}
-    for change in ({"open_scans": False}, {"frontend": "plans"}):
+    for change in ({"open_scans": False}, {"frontend": "plans"}, {"one_runtime": False}, {"one_runtime": None}):
         path.write_text(json.dumps({**report, "engine": "quixote-sql-open", **change}))
         assert not is_complete_report(path, "quixote-sql-open", 8)
     # Before the reports named these settings, the SQL runner declared primary keys.
@@ -428,7 +429,7 @@ def _scaling_dir(root: Path, name: str, commit: str, cpu: str, reports: list[tup
         options = CONFIGURATIONS[engine].options if engine in CONFIGURATIONS else {}
         report = {"engine": engine, "threads": threads, "version": "1", "runs": 3, "settings": {"options": options},
                   "frontend": "plans" if engine == "quixote" else "sql", "file_format": "parquet",
-                  "open_scans": "-open" in engine, "primary_keys": engine.endswith("-keys"),
+                  "open_scans": "-open" in engine, "primary_keys": engine.endswith("-keys"), "one_runtime": True,
                   "total_median_ms": seconds * 1000, "summary": {"passed": 22, "failed": 0, "total": 22},
                   "queries": [{"query": f"Q{n:02d}", "status": "pass", "median_ms": each, "samples_ms": [each] * 3}
                               for n in range(1, 23)]}
@@ -579,8 +580,51 @@ def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
     assert suite.run_engine([sys.executable, "-c", "pass"], dict(os.environ), timeout=30) is True
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(subprocess.CalledProcessError) as error:
         suite.run_engine([sys.executable, "-c", "raise SystemExit(3)"], dict(os.environ), timeout=30)
+    assert error.value.stderr == "exit code 3"
+
+
+FAILING_RUNNER = """
+import sys
+sys.path.insert(0, {root!r})
+from benchmarks.tpch.harness import naming_failure
+def query():
+    raise ValueError("cannot read {root}/x.parquet")
+with naming_failure("Q02"):
+    query()
+"""
+
+
+@pytest.mark.parametrize("benchmark, broken, sound", [("tpch", "acero", "polars"), ("clickbench", "chdb", "clickhouse-local")])
+def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(tmp_path: Path, monkeypatch, benchmark: str, broken: str, sound: str):
+    from benchmarks.clickbench import suite as clickbench
+    from benchmarks.tpch import suite as tpch
+
+    suite = {"tpch": tpch, "clickbench": clickbench}[benchmark]
+    report = {"engine": sound, "version": "1", "threads": 1, "runs": 1, "total_median_ms": 1.0, "queries": [],
+              "summary": {"passed": 22, "failed": 0, "total": 22}}
+    failing = FAILING_RUNNER.format(root=str(REPO_ROOT))
+
+    def command(engine: str, _args, _threads: int, out: Path) -> tuple[list[str], dict]:
+        code = failing if engine == broken else f"import pathlib; pathlib.Path({str(out)!r}).write_text({json.dumps(report)!r})"
+        return [sys.executable, "-c", code], {}
+
+    monkeypatch.setattr(suite, "engine_command", command)
+    monkeypatch.setattr(clickbench, "summarize", lambda out_dir: "")
+    data, out = tmp_path / "data", tmp_path / "out"
+    data.mkdir()
+    (data / "manifest.json").write_text(json.dumps({"scale": "1", "dataset": "small", "rows": 1, "partitions": 1, "tables": {}, "queries": {}}))
+    monkeypatch.setattr(sys, "argv", ["suite.py", "--data-dir", str(data), "--out-dir", str(out), "--engines", f"{broken},{sound}",
+                                      "--threads", "1", "--runs", "1", "--pin", "none"])
+    for _ in range(2):  # Running it again retries the failed engine and keeps one record of it.
+        with pytest.raises(SystemExit, match=f"{broken} at 1 threads failed"):
+            suite.main()
+        runs = {r["engine"]: r for r in json.loads((out / "suite.json").read_text())["runs"]}
+        assert runs[broken]["status"] == "failed" and "result" not in runs[broken]
+        assert runs[broken]["error"] == "ValueError: cannot read x.parquet Query Q02 failed."
+        assert runs[sound]["result"] == f"{sound}-1t.json" and (out / f"{sound}-1t.json").exists()
+    assert len(json.loads((out / "suite.json").read_text())["runs"]) == 2
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and process groups")

@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from benchmarks.clickbench.compare import compare_tables
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS
 from benchmarks.tpch.cpus import Turns
-from benchmarks.tpch.harness import host_info, time_runs
+from benchmarks.tpch.harness import host_info, naming_failure, time_runs
 
 Normalizer = Callable[[pa.Table, pa.Table], pa.Table]
 
@@ -146,7 +146,7 @@ def time_queries(
         qname = f"Q{qid:02d}"
         failure = ""
         # A machine that is never quiet ends the run. Only a query's own failure may be recorded.
-        with turns.query(last=qid == selected[-1]) as turn:
+        with turns.query(last=qid == selected[-1]) as turn, naming_failure(qname):
             try:
                 warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
                 verify_query(

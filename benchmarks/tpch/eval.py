@@ -671,6 +671,9 @@ def main() -> None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(report, indent=2) + "\n")
     s = report["summary"]
+    for q in report["queries"]:
+        if q["status"] != "pass":
+            print(f"{q['error']}\nQuery {q['query']} failed.", file=sys.stderr)
     if s["failed"] > 0 or not s["simd_ok"]:
         sys.exit(1)
     if args.require_all and s["passed"] != s["total"]:

@@ -15,16 +15,23 @@ of an engine and names its settings; if the directory holds more, choose with
 uv run --no-sync python scripts/publish_benchmarks.py local build/tpch-results/sf10
 ```
 
+Before a sweep that we publish, we choose a day. Every engine runs in the newest
+stable release that was out by then, and none changes until the sweep is complete.
+
+If an engine cannot run a query, `suite.json` records the query and the error, and
+the suite goes on with the next engine. It ends with an error, and running it again
+tries only what is missing.
+
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,
 at the highest thread count. It records both times in `suite.json` and fails if
 our script is more than 5% slower in total, or 30% for a query of 100 ms or
-more. DuckDB's client comes from PyPI. DataFusion's has to be built once. The Python
-package `datafusion` 55.0.0 contains DataFusion 55.2.0, and the suite refuses to compare
-different versions:
+more. DuckDB's client comes from PyPI. DataFusion's has to be built once. The suite
+refuses to compare different versions. The one that counts is inside the Python package:
+`datafusion` 55.0.0 contained DataFusion 55.2.0, and 56.0.0 contains 56.0.0.
 
 ```sh
-cargo install datafusion-cli --version 55.2.0 --locked --root build/clients
+cargo install datafusion-cli --version 56.0.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
 
@@ -34,24 +41,24 @@ DuckDB, DataFusion and Quixote. Polars and chDB map files into memory, and
 `clickhouse-local` runs all executions of a query in one process.
 
 Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
-client. chDB puts the same engine into a Python library. Its 4.5.1 release has an
-earlier build, and the two differ more than we expected: 52 s and 31 s on TPC-H
-SF 100 at 64 threads. So we measure both. The suites expect the client at
-`build/clients/clickhouse`:
+client. chDB puts the same engine into a Python library, in a build of its own. The
+two differ more than we expected: with ClickHouse 26.11.1 in both, chDB 4.5.1 took 52 s
+and `clickhouse-local` 31 s on TPC-H SF 100 at 64 threads. So we measure both. The
+suites expect the client at `build/clients/clickhouse`:
 
 ```sh
 mkdir -p build/clients && cd build/clients
-release=https://github.com/ClickHouse/ClickHouse/releases/download/v26.11.1.2942-stable
-curl -fLO $release/clickhouse-common-static-26.11.1.2942-amd64.tgz
-curl -fL $release/clickhouse-common-static-26.11.1.2942-amd64.tgz.sha512 | sha512sum -c
-tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
-  clickhouse-common-static-26.11.1.2942/usr/bin/clickhouse
+release=https://github.com/ClickHouse/ClickHouse/releases/download/v26.12.2.9-stable
+curl -fLO $release/clickhouse-common-static-26.12.2.9-amd64.tgz
+curl -fL $release/clickhouse-common-static-26.12.2.9-amd64.tgz.sha512 | sha512sum -c
+tar xzf clickhouse-common-static-26.12.2.9-amd64.tgz --strip-components=3 \
+  clickhouse-common-static-26.12.2.9/usr/bin/clickhouse
 ```
 
 Temporary files of all engines go to `build/tmp`, because `/tmp` is in memory on many
 systems. Set `TMPDIR` for another place. `suite.json` records the directory and its
-file system. When you start a runner without a suite, set
-it too if a query may not fit in memory.
+file system. When you start a runner without a suite, set it too if a query may not fit
+in memory.
 
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
 same lock file to every benchmark on it:
