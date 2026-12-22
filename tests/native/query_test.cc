@@ -15,6 +15,7 @@
 #include "test_platform.h"
 
 #include "array_fixture.h"
+#include "collected.h"
 #include "controlled_source.h"
 #include "decimal.h"
 #include "grouping.h"
@@ -1732,6 +1733,24 @@ void KeptRowsAndPairStatistics() {
   CHECK(Values(result, 1) == (std::vector<Cell>{1000}));
 }
 
+// Two partial states of one pair each. The product of their differences exceeds a double, half of it does not.
+void MergedPairTotalsKeepLargeNumbers() {
+  using namespace quixote::detail;
+  struct Totals { uint64_t count; double mean_y, mean_x, yy, xx, yx; };
+  const auto bytes = [](double value) {
+    const Totals totals{1, value, value, 0, 0, 0};
+    return std::string(reinterpret_cast<const char*>(&totals), sizeof(totals));
+  };
+  const BoundExpr aggregate{Op::CoMoments, Type::LargeBinary(), true};
+  std::pmr::string state(bytes(0));
+  MergeStored(aggregate, bytes(1.5e154), state);
+  Totals merged;
+  CHECK(state.size() == sizeof(merged));
+  std::memcpy(&merged, state.data(), sizeof(merged));
+  CHECK(merged.count == 2 && merged.mean_y == 7.5e153 && merged.mean_x == 7.5e153);
+  for (const double total : {merged.yy, merged.xx, merged.yx}) CHECK(std::abs(total / 1.125e308 - 1) < 1e-12);
+}
+
 // One group can hold every row, and reading it takes one call. A cancelled query stops inside it.
 void CancelledAggregateStops() {
   using namespace quixote::detail;
@@ -2930,6 +2949,7 @@ int main() {
     AggregateStages();
     QuantilesOfGroups();
     KeptRowsAndPairStatistics();
+    MergedPairTotalsKeepLargeNumbers();
     CancelledAggregateStops();
     StringFlushWriters();
     ParallelSpillPublishRetryPreservesSource();

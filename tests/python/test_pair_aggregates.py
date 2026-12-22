@@ -87,6 +87,9 @@ def test_pair_statistics_of_large_and_undefined_numbers(engines):
     # Squares of these overflow, but not those of their differences.
     for rows in ([(1e160, 1e160), (1e160 + 1e145, 1e160 + 1e145)], [(1e160, 1), (1e160 + 1e145, 2)], [(1e200, 1)]):
         assert canonical(run(session, rows)) == canonical(run(duck, rows)), rows
+    # So do the products of these differences, but not their share of the total.
+    for low, high, expected in ((0, 1.5e154, (5.625e307, 1.125e308, 1, 1)), (-8e153, 8e153, (6.4e307, 1.28e308, 1, 1))):
+        assert run(session, [(low, low), (high, high)]) == [pytest.approx(expected)]
     # The order of the rows makes no difference.
     for rows in ([(1, 2), (INF, 1), (3, 4)], [(INF, 1), (1, 2), (3, 4)], [(1, 2), (2, -INF)], [(1, NAN), (2, 3)]):
         assert canonical(run(session, rows)) == [("nan",) * 4], rows

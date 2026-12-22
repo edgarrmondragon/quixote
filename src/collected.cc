@@ -124,9 +124,10 @@ struct PairMoments {
     const double dy = other.mean_y - mean_y, dx = other.mean_x - mean_x;
     mean_y += dy * share;
     mean_x += dx * share;
-    yy += other.yy + dy * dy * weight;
-    xx += other.xx + dx * dx * weight;
-    yx += other.yx + dy * dx * weight;
+    // Weighted first, because the product of two differences can overflow where its share of the total fits.
+    yy += other.yy + dy * weight * dy;
+    xx += other.xx + dx * weight * dx;
+    yx += other.yx + dy * weight * dx;
     count += other.count;
   }
 };
