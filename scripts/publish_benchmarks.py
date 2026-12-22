@@ -30,7 +30,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
-from benchmarks.engines import CONFIGURATIONS, configurations_of, ran_as_configured  # noqa: E402
+from benchmarks.engines import CONFIGURATIONS, configurations_of, describe, ran_as_configured  # noqa: E402
 import draw_benchmarks as draw  # noqa: E402
 import render_benchmark_charts as charts  # noqa: E402
 
@@ -360,10 +360,19 @@ def local_chart(directory: Path, mode: str, engines: list[str] | None = None) ->
     suite, records, totals = loaded["suite"], loaded["records"], loaded["totals"]
     if problem := cannot_draw(list(totals)):
         raise ValueError(f"{directory}: {problem} (--engines)")
+    for run in suite["runs"]:
+        if run.get("status") == "failed" and (not engines or run["engine"] in engines):
+            raise ValueError(f"{directory}: {run['engine']} failed at {run['threads']} threads ({run.get('error')}), and the chart would "
+                             "not say so; measure it again or leave it out (--engines)")
     share = charts.clickbench_other_cpu_share if clickbench else charts.other_cpu_share
     busy = [share(r) for r in records if r.get("other_busy_cpus" if clickbench else "other_cpu_s") is not None]
     rewrite = suite.get("rewrite")
-    settings = {e: OURS[e][1] if e in OURS else CONFIGURATIONS[e].settings for e in totals}
+    settings = {}
+    for e in totals:
+        used = [(report.get("settings") or {}).get("options") for report in loaded["reports"][e].values()]
+        if any(options != used[0] for options in used):
+            raise ValueError(f"{directory}: {e} ran with other settings at some thread counts, so one line cannot join them")
+        settings[e] = OURS[e][1] if e in OURS else "settings not recorded" if used[0] is None else describe(used[0])
     footer = " ".join([
         ", ".join(f"{_label(e)} {loaded['versions'][e]} ({settings[e]})" for e in totals) + ".",
         f"Parquet {rewrite['parquet_version']} files by {rewrite['writer']}." if rewrite else "Published files.",

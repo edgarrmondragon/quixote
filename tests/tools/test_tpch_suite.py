@@ -793,6 +793,25 @@ def test_a_noisy_run_is_refused_for_publication_but_drawn_for_its_owner(tmp_path
     assert "Other processes were not measured." in publish_benchmarks.local_chart(unmeasured, "light")
 
 
+def test_a_local_chart_says_what_was_measured_and_hides_no_failure(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import publish_benchmarks
+
+    sweep = _scaling_dir(tmp_path, "sweep", "a" * 40, "cpu", [("duckdb-metadata-cache", 64, 24.0), ("duckdb-metadata-cache", 8, 90.0), ("polars", 8, 95.0)])
+    names = [f"duckdb-metadata-cache-{n}t.json" for n in (64, 8)]
+    for name in names:
+        _edit_report(sweep, name, lambda r: r.update(settings={"options": {"older_option": "7"}}))
+    assert "(older_option = 7)" in publish_benchmarks.local_chart(sweep, "light")
+    _edit_report(sweep, names[0], lambda r: r.update(settings={"options": {}}))
+    with pytest.raises(ValueError, match="other settings at some thread counts"):
+        publish_benchmarks.local_chart(sweep, "light")
+    _edit_report(sweep, names[0], lambda r: r.update(settings={"options": {"older_option": "7"}}))
+    _rewrite(sweep / "suite.json", lambda s: s["runs"].append({"engine": "polars", "threads": 64, "status": "failed", "error": "stopped by signal 9"}))
+    with pytest.raises(ValueError, match="polars failed at 64 threads .stopped by signal 9."):
+        publish_benchmarks.local_chart(sweep, "light")
+    assert "Polars" not in publish_benchmarks.local_chart(sweep, "light", ["duckdb-metadata-cache"])
+
+
 def test_a_local_chart_draws_uncommitted_source_and_says_so(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import publish_benchmarks
