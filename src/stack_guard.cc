@@ -32,13 +32,12 @@ Stack ThisStack() noexcept {
   pthread_attr_t attributes;
   if (pthread_getattr_np(pthread_self(), &attributes) != 0) return {};
   void* address = nullptr;
-  size_t size = 0, guard = 0;
-  const bool known = pthread_attr_getstack(&attributes, &address, &size) == 0 &&
-                     pthread_attr_getguardsize(&attributes, &guard) == 0;
+  size_t size = 0;
+  const bool known = pthread_attr_getstack(&attributes, &address, &size) == 0;
   pthread_attr_destroy(&attributes);
   if (!known) return {};
   const auto low = reinterpret_cast<uintptr_t>(address);
-  return {low + guard, low + size};
+  return {low, low + size};
 #else
   return {};
 #endif

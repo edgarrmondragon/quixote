@@ -305,6 +305,7 @@ class Parser {
     const uint64_t next = static_cast<uint64_t>(child) + 1 + extra;
     if (next > detail::DepthLimit(kMaxAstDepth)) Fail(e.pos, "SQL expression exceeds the depth limit");
     e.ast_depth = static_cast<uint32_t>(next);
+    SetNesting(e);
   }
 
   void FinalizeJoin(TableRefAst& j) {
@@ -314,12 +315,14 @@ class Parser {
     const uint64_t next = static_cast<uint64_t>(child) + 1;
     if (next > detail::DepthLimit(kMaxAstDepth)) Fail(j.pos, "SQL join chain exceeds the depth limit");
     j.ast_depth = static_cast<uint32_t>(next);
+    SetNesting(j);
   }
 
   void FinalizeQuery(QueryAst& q, uint32_t left_depth, uint32_t right_depth) {
     const uint64_t next = static_cast<uint64_t>(std::max(left_depth, right_depth)) + 1;
     if (next > detail::DepthLimit(kMaxAstDepth)) Fail(q.pos, "SQL set operation chain exceeds the depth limit");
     q.ast_depth = static_cast<uint32_t>(next);
+    SetNesting(q);
   }
 
   void ResetParams() {
@@ -700,6 +703,7 @@ class Parser {
     QueryAst q = ParseSetUnion();
     q.ctes = std::move(ctes);
     ParseOrderLimitOffset(q);
+    SetNesting(q);
     return q;
   }
 
@@ -780,6 +784,7 @@ class Parser {
       from->alias = "__paren";
       from->parenthesized = true;
       from->subquery = std::make_shared<QueryAst>(std::move(inner));
+      SetNesting(*from);
       SelectAst sel;
       sel.pos = p;
       SelectItemAst star;
@@ -874,6 +879,7 @@ class Parser {
     QueryAst q;
     q.pos = p;
     q.body = std::move(v);
+    SetNesting(q);
     return q;
   }
 
@@ -946,6 +952,7 @@ class Parser {
     QueryAst q;
     q.pos = sel.pos;
     q.body = std::move(sel);
+    SetNesting(q);
     return q;
   }
 
@@ -1233,7 +1240,6 @@ class Parser {
       j->join_type = *jt;
       j->left = std::move(left);
       j->right = std::move(right);
-      FinalizeJoin(*j);
       if (*jt != JoinType::Cross) {
         if (MatchKw("on")) {
           j->on = ParseExpr();
@@ -1243,6 +1249,7 @@ class Parser {
           Fail(Peek().pos, "JOIN requires ON or USING clause");
         }
       }
+      FinalizeJoin(*j);
       left = std::move(j);
     }
     return left;
@@ -1259,6 +1266,7 @@ class Parser {
         ref->kind = TableRefKind::Subquery;
         ref->pos = p;
         ref->subquery = std::move(sub);
+        SetNesting(*ref);
         ref->alias = ParseOptionalTableAlias();
         if (AtSym("(")) ref->column_aliases = ParseColumnAliasList();
         return ref;
@@ -1294,6 +1302,7 @@ class Parser {
       ExpectSym("(");
       if (!AtSym(")")) {
         do { ref->func_args.push_back(ParseExpr()); } while (MatchSym(","));
+        SetNesting(*ref);
       }
       ExpectSym(")");
       ref->alias = ParseOptionalTableAlias();
@@ -1904,6 +1913,7 @@ class Parser {
         e.kind = ExprKind::ScalarSubquery;
         e.pos = p;
         e.subquery = std::move(sub);
+        SetNesting(e);
         return e;
       }
       auto inner = ParseExpr();
@@ -1944,6 +1954,7 @@ class Parser {
       e.pos = p;
       e.flag = false;
       e.subquery = std::move(sub);
+      SetNesting(e);
       return e;
     }
     if (MatchKw("case")) {
@@ -2363,6 +2374,82 @@ class Parser {
 
 }  // namespace
 
+namespace {
+
+// The largest `nesting` among the parts of a node.
+struct Deepest {
+  uint32_t value = 0;
+  void Add(const ExprAst& e) { value = std::max(value, e.nesting); }
+  void Add(const OrderAst& o) { Add(o.expr); }
+  void Add(const SelectItemAst& item) { Add(item.expr); }
+  void Add(const NamedWindowAst& w) { Add(w.spec); }
+  void Add(const CteAst& cte) { Add(cte.query); }
+  void Add(const TableRefAst& t) { value = std::max(value, t.nesting); }
+  void Add(const QueryAst& q) { value = std::max(value, q.nesting); }
+  void Add(const WindowAst& w) {
+    Add(w.partition_by);
+    Add(w.order_by);
+    if (!w.frame) return;
+    Add(w.frame->start.offset);
+    Add(w.frame->end.offset);
+  }
+  template <class T> void Add(const std::vector<T>& parts) { for (const auto& part : parts) Add(part); }
+  template <class T> void Add(const std::shared_ptr<T>& part) { if (part) Add(*part); }
+  template <class T> void Add(const std::optional<T>& part) { if (part) Add(*part); }
+};
+
+template <class Node>
+void SetFrom(Node& node, const Deepest& parts) {
+  node.nesting = parts.value + 1;
+  if (node.nesting > detail::DepthLimit(kMaxNesting)) Fail(node.pos, "SQL nesting depth exceeds limit");
+}
+
+}  // namespace
+
+void SetNesting(ExprAst& expr) {
+  Deepest parts;
+  parts.Add(expr.args);
+  parts.Add(expr.filter);
+  parts.Add(expr.window);
+  parts.Add(expr.subquery);
+  SetFrom(expr, parts);
+}
+
+void SetNesting(TableRefAst& table) {
+  Deepest parts;
+  parts.Add(table.left);
+  parts.Add(table.right);
+  parts.Add(table.on);
+  parts.Add(table.subquery);
+  parts.Add(table.values_rows);
+  parts.Add(table.func_args);
+  SetFrom(table, parts);
+}
+
+void SetNesting(QueryAst& query) {
+  Deepest parts;
+  parts.Add(query.ctes);
+  parts.Add(query.order_by);
+  if (const auto* set = std::get_if<SetOpAst>(&query.body)) {
+    parts.Add(set->left);
+    parts.Add(set->right);
+  } else if (const auto* values = std::get_if<ValuesAst>(&query.body)) {
+    parts.Add(values->rows);
+  } else {
+    const auto& select = std::get<SelectAst>(query.body);
+    parts.Add(select.distinct_on);
+    parts.Add(select.items);
+    parts.Add(select.from);
+    parts.Add(select.where);
+    parts.Add(select.group_by);
+    parts.Add(select.grouping_sets);
+    parts.Add(select.having);
+    parts.Add(select.windows);
+    parts.Add(select.qualify);
+  }
+  SetFrom(query, parts);
+}
+
 ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms) {
   auto combine = [&](auto& self, size_t begin, size_t end) -> ExprAst {
     if (end - begin == 1) return std::move(terms[begin]);
@@ -2375,6 +2462,8 @@ ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms) {
     e.args.push_back(self(self, begin, middle));
     e.args.push_back(self(self, middle, end));
     e.ast_depth = std::max(e.args[0].ast_depth, e.args[1].ast_depth) + 1;
+    if (e.ast_depth > kMaxAstDepth) Fail(e.pos, "SQL expression exceeds the depth limit");
+    SetNesting(e);
     return e;
   };
   return combine(combine, 0, terms.size());

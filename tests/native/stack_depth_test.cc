@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SQL that nests deeply either runs or fails with an error, also on a thread with a small
 // stack. A crash of this program is the failure it looks for.
+#include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -89,18 +92,105 @@ const std::vector<Form>& Forms() {
       {"left join", [](size_t n) { return "SELECT count(*) FROM t a" + Join(n, "", [](size_t i) { const auto x = "a" + std::to_string(i); return " LEFT JOIN t " + x + " ON a.k = " + x + ".k"; }); }, 40, 200},
       {"concat arguments", [](size_t n) { return "SELECT concat(" + Join(n + 1, ", ", [](size_t) { return "'a'"; }) + ")"; }, 5000},
       {"rows of values", [](size_t n) { return "SELECT count(*) FROM (VALUES " + Join(n + 1, ", ", [](size_t i) { return "(abs(" + std::to_string(i) + "))"; }) + ") v"; }, 3000},
-      {"cube", [](size_t n) { return "SELECT count(*) FROM t GROUP BY CUBE(" + Join(std::min<size_t>(n + 1, 10), ", ", [](size_t i) { return "k + " + std::to_string(i); }) + ")"; }, 10, 12},
+      {"cube", [](size_t n) { return "SELECT count(*) FROM t GROUP BY CUBE(" + Join(n, ", ", [](size_t i) { return "k + " + std::to_string(i); }) + ")"; }, 10, 10},
       {"tables that read one another", [](size_t n) { return "WITH c0 AS (SELECT k FROM t)" + Join(n, "", [](size_t i) { return ", c" + std::to_string(i + 1) + " AS (SELECT coalesce(k, 1) AS k FROM c" + std::to_string(i) + ")"; }) + " SELECT k FROM c" + std::to_string(n); }, 2000},
-      {"limits that read one another", [](size_t n) { return "WITH c0 AS (SELECT k FROM t)" + Join(n, "", [](size_t i) { return ", c" + std::to_string(i + 1) + " AS (SELECT k FROM c" + std::to_string(i) + " LIMIT 9)"; }) + " SELECT k FROM c" + std::to_string(n); }, 300, 200},
+      {"limits that read one another", [](size_t n) { return "WITH c0 AS (SELECT k FROM t)" + Join(n, "", [](size_t i) { return ", c" + std::to_string(i + 1) + " AS (SELECT k FROM c" + std::to_string(i) + " LIMIT 9)"; }) + " SELECT k FROM c" + std::to_string(n); }, 300, 300},
   };
   return forms;
 }
+
+// Statements that put the forms inside each other. A seed always gives the same one.
+class Mixed {
+ public:
+  explicit Mixed(uint32_t seed) : random_(seed) {
+    constexpr size_t kLargest[] = {20, 60, 150, 300, 380, 450, 700, 990};
+    largest_ = kLargest[Pick(std::size(kLargest))];
+  }
+
+  std::string Statement() { return Query(1 + Pick(4)); }
+
+ private:
+  size_t Pick(size_t n) { return random_() % n; }
+
+  size_t Size(size_t most = 1000) {
+    const size_t sizes[] = {1, 3, 33, largest_ / 8 + 1, largest_ / 2 + 1, largest_};
+    return std::min(most, sizes[Pick(std::size(sizes))]);
+  }
+
+  // A query with one column, k.
+  std::string Query(size_t levels) {
+    if (levels == 0) return "SELECT k FROM t";
+    const auto query = [&] { return "(" + Query(levels - 1) + ")"; };
+    const auto number = [&] { return Number(levels - 1); };
+    const auto logic = [&] { return Logic(levels - 1); };
+    const auto joins = [&](size_t n) {
+      return Join(n, "", [](size_t i) { const auto x = "a" + std::to_string(i); return " LEFT JOIN t " + x + " ON a.k = " + x + ".k"; });
+    };
+    switch (Pick(14)) {
+      case 0: return query() + Repeat(" UNION ALL SELECT 1", Size(400));
+      case 1: return Repeat("SELECT 1 AS k UNION ALL ", Size(200)) + query();
+      case 2: return query() + Repeat(" EXCEPT SELECT 9", Size(200));
+      case 3: return "SELECT k FROM " + query() + " q WHERE " + logic();
+      case 4: return "SELECT " + number() + " AS k FROM t";
+      case 5: return "SELECT max(" + number() + ") AS k FROM t GROUP BY " + Number(0) + " HAVING max(" + Number(0) + ") > 0";
+      case 6: return "SELECT a.k FROM t a" + joins(Size(90)) + " WHERE a.k IN " + query();
+      case 7: return "SELECT a.k FROM " + query() + " a LEFT JOIN t b ON a.k" + Repeat(" + 1", Size()) + " = b.k" + joins(Size(90));
+      case 8: { const size_t n = Size(40); return Repeat("SELECT k FROM (", n) + Query(levels - 1) + Repeat(") q", n); }
+      case 9: { const size_t n = Size(60); return Repeat("(", n) + Query(levels - 1) + Repeat(" LIMIT 5)", n); }
+      case 10: return "SELECT k FROM " + query() + " q ORDER BY " + number();
+      case 11: {
+        const size_t n = Size(300);
+        return "WITH c0 AS " + query() + Join(n, "", [](size_t i) { return ", c" + std::to_string(i + 1) + " AS (SELECT k + 1 AS k FROM c" + std::to_string(i) + ")"; }) +
+               " SELECT k FROM c" + std::to_string(n);
+      }
+      case 12: return "SELECT max(" + number() + ") OVER (PARTITION BY k ORDER BY " + Number(0) + ") AS k FROM t";
+      default: return "SELECT k FROM (VALUES (1" + Repeat(" + 1", Size()) + "), (2)) v(k) WHERE " + logic();
+    }
+  }
+
+  // A number made from k.
+  std::string Number(size_t levels) {
+    const auto inner = [&] { return levels ? Number(levels - 1) : std::string("k"); };
+    const size_t kind = Pick(levels ? 9 : 5);
+    const size_t n = Size(kind == 0 ? 1000 : kind == 3 ? 300 : 40);
+    switch (kind) {
+      case 0: return "(" + inner() + Repeat(" + 1", n) + ")";
+      case 1: return Repeat("(", n) + inner() + Repeat(")", n);
+      case 2: return Repeat("abs(", n) + inner() + Repeat(")", n);
+      case 3: return "CASE " + Join(n, " ", [](size_t i) { return "WHEN k = " + std::to_string(i) + " THEN 1"; }) + " ELSE " + inner() + " END";
+      case 4: return "coalesce(" + Repeat("k, ", n) + inner() + ")";
+      case 5: return "CASE WHEN " + Logic(levels - 1) + " THEN " + inner() + " ELSE 0 END";
+      case 6: return "(SELECT max(k) FROM (" + Query(levels - 1) + ") q)";
+      case 7: return "(" + inner() + ")" + Repeat("::INTEGER::BIGINT", n);
+      default: return "(" + inner() + " - " + inner() + ")";
+    }
+  }
+
+  std::string Logic(size_t levels) {
+    const auto inner = [&] { return levels ? Logic(levels - 1) : std::string("k = 1"); };
+    switch (Pick(levels ? 8 : 4)) {
+      case 0: return "(" + inner() + Repeat(" OR FALSE", Size()) + ")";
+      case 1: return "(" + Repeat("TRUE AND ", Size()) + inner() + ")";
+      case 2: { const size_t n = Size(60); return Repeat("(" + Repeat("FALSE OR ", 33) + Repeat("TRUE AND ", 33), n) + inner() + Repeat(")", n); }
+      case 3: return Repeat("NOT ", Size(100)) + "(" + inner() + ")";
+      case 4: return Number(levels - 1) + " > 0";
+      case 5: return "EXISTS (" + Query(levels - 1) + ")";
+      case 6: return "k IN (" + Query(levels - 1) + ")";
+      default: return "k IN (" + Repeat("k + 1, ", Size(200)) + Number(levels - 1) + ")";
+    }
+  }
+
+  std::mt19937 random_;
+  size_t largest_;
+};
 
 constexpr size_t kSizes[] = {1, 5, 12, 20, 25, 30, 40, 60, 90, 120, 128, 129, 200, 300, 450, 700, 990, 1001, 1500};
 
 // Whether an error is the one that a deep statement gets.
 bool IsDepthError(std::string_view text) {
-  return text.find("depth") != text.npos || text.find("deep") != text.npos;
+  for (const auto* part : {"depth", "deep", "expression that is too large"})
+    if (text.find(part) != text.npos) return true;
+  return false;
 }
 
 // Runs every form at every size through `run`, which returns the error or an empty string.
@@ -120,6 +210,18 @@ void RunForms(const char* api, const std::function<std::string(const std::string
       CHECK(false);
     }
   }
+  constexpr uint32_t kStatements = kSanitized ? 100 : 500;
+  size_t ran = 0;
+  for (uint32_t seed = 0; seed < kStatements; ++seed) {
+    const auto sql = Mixed(seed).Statement();
+    const auto error = run(sql);
+    ran += error.empty();
+    if (!error.empty() && !IsDepthError(error)) {
+      std::fprintf(stderr, "%s, seed %u: %s\n%.2000s\n", api, seed, error.c_str(), sql.c_str());
+      CHECK(false);
+    }
+  }
+  CHECK(ran > kStatements / 5);
 }
 
 void SessionTest() {
@@ -150,9 +252,10 @@ void AdbcTest() {
   CHECK(driver.DatabaseInit(&db, &error) == ADBC_STATUS_OK);
   CHECK(driver.ConnectionNew(&connection, &error) == ADBC_STATUS_OK);
   CHECK(driver.ConnectionInit(&connection, &db, &error) == ADBC_STATUS_OK);
-  const auto run = [&](const std::string& sql) -> std::string {
+  const auto run = [&](const std::string& sql, bool prepare) -> std::string {
     AdbcStatement statement{};
     ArrowArrayStream stream{};
+    ArrowSchema schema{};
     int64_t affected = 0;
     std::string message;
     const auto check = [&](AdbcStatusCode status) {
@@ -163,6 +266,8 @@ void AdbcTest() {
     };
     CHECK(check(driver.StatementNew(&connection, &statement, &error)));
     if (check(driver.StatementSetSqlQuery(&statement, sql.c_str(), &error)) &&
+        (!prepare || (check(driver.StatementPrepare(&statement, &error)) &&
+                      check(driver.StatementExecuteSchema(&statement, &schema, &error)))) &&
         check(driver.StatementExecuteQuery(&statement, &stream, &affected, &error)) && stream.release) {
       ArrowArray batch{};
       do {
@@ -171,11 +276,12 @@ void AdbcTest() {
       } while (message.empty() && batch.release);
     }
     if (stream.release) stream.release(&stream);
+    if (schema.release) schema.release(&schema);
     CHECK(driver.StatementRelease(&statement, &error) == ADBC_STATUS_OK);
     return message;
   };
-  CHECK(run("CREATE TABLE t (k BIGINT)").empty() && run("INSERT INTO t VALUES (1), (2), (3)").empty());
-  RunForms("adbc", run);
+  CHECK(run("CREATE TABLE t (k BIGINT)", false).empty() && run("INSERT INTO t VALUES (1), (2), (3)", false).empty());
+  RunForms("adbc", [&](const std::string& sql) { return run(sql, true); });
   CHECK(driver.ConnectionRelease(&connection, &error) == ADBC_STATUS_OK);
   CHECK(driver.DatabaseRelease(&db, &error) == ADBC_STATUS_OK);
   if (driver.release) CHECK(driver.release(&driver, &error) == ADBC_STATUS_OK);

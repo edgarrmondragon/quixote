@@ -56,7 +56,7 @@ struct AliasRewriter {
 
   // A nested subquery has its own scope and is not entered; its probe is.
   bool Rewrite(ExprAst& ast, bool in_aggregate = false) {
-    detail::CheckStack(ast.ast_depth);
+    detail::CheckStack(ast.nesting);
     if (IsUnqualifiedName(ast)) {
       const auto folded = detail::FoldAscii(ast.text);
       if (HasName(input, folded) && (in_aggregate || !grouped || grouped(ast))) return false;
@@ -94,6 +94,7 @@ struct AliasRewriter {
       // A named window can be deeper than the depth recorded before it was merged in.
       ast.ast_depth = (ast.ast_depth > before ? ast.ast_depth - before : 1) + ChildDepth(ast);
       if (ast.ast_depth > kMaxAstDepth) Fail(ast.pos, "SQL expression exceeds the depth limit");
+      SetNesting(ast);
     }
     return changed;
   }

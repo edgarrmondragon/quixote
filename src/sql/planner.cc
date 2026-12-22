@@ -1074,7 +1074,7 @@ Relation PlanOuterOrUsingJoin(PlannerState& st, const TableRefAst& ref) {
 }
 
 Relation PlanSingleTableRef(PlannerState& st, const TableRefAst& ref) {
-  detail::CheckStack(ref.ast_depth);
+  detail::CheckStack(ref.nesting);
   switch (ref.kind) {
     case TableRefKind::Table: {
       if (!ref.rewrite_source) return ResolveNamedTable(st, ref);
@@ -2029,7 +2029,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       named_windows.emplace(key, merge_window(nw.spec));
     }
     auto resolve_window_refs = [&](auto& self, const ExprAst& ast) -> ExprAst {
-      detail::CheckStack(ast.ast_depth);
+      detail::CheckStack(ast.nesting);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return ast;
       if (ast.kind == ExprKind::InSubquery) {
         ExprAst out = ast;
@@ -2042,6 +2042,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       if (out.window) {
         out.window = std::make_shared<WindowAst>(merge_window(*out.window));
       }
+      SetNesting(out);
       return out;
     };
     for (auto& it : items) it.expr = resolve_window_refs(resolve_window_refs, it.expr);
@@ -2286,7 +2287,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
 
     // Decorrelate subqueries inside aggregate arguments or FILTER clauses before grouping.
     auto decorrelate_agg_args = [&](auto& self, ExprAst& ast) -> void {
-      detail::CheckStack(ast.ast_depth);
+      detail::CheckStack(ast.nesting);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return;
       if (IsAggregateCall(ast)) {
         for (auto& a : ast.args) {
@@ -2340,7 +2341,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
     // Collect GROUPING(...) calls when grouping sets are present.
     if (has_grouping_sets) {
       auto collect_grouping = [&](auto& self, const ExprAst& ast) -> void {
-        detail::CheckStack(ast.ast_depth);
+        detail::CheckStack(ast.nesting);
         if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists || ast.kind == ExprKind::InSubquery) {
           return;
         }
@@ -2498,7 +2499,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
     // directly to their physical columns in `rel.columns`! This makes post-agg decorrelation (e.g. TPC-H Q11!)
     // and window functions over aggregates completely seamless!
     auto rewrite_post_agg = [&](auto& self, const ExprAst& ast) -> ExprAst {
-      detail::CheckStack(ast.ast_depth);
+      detail::CheckStack(ast.nesting);
       if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) {
         return ast;
       }
@@ -2663,7 +2664,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
   std::vector<WindowBinding> windows;
   size_t materialized_windows = 0;
   auto materialize_probe_windows = [&](auto& self, ExprAst& ast, bool in_probe) -> void {
-    detail::CheckStack(ast.ast_depth);
+    detail::CheckStack(ast.nesting);
     if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return;
     if (ast.kind == ExprKind::InSubquery || ast.kind == ExprKind::QuantifiedSubquery) {
       if (!ast.args.empty()) self(self, ast.args[0], true);
@@ -2761,7 +2762,7 @@ Relation PlanSelectQuery(PlannerState& st, const SelectAst& sel,
       qualify_expr = std::move(qb.expr);
     } else {
       auto extract_qualify_windows = [&](auto& self, const ExprAst& ast) -> ExprAst {
-        detail::CheckStack(ast.ast_depth);
+        detail::CheckStack(ast.nesting);
         if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists) return ast;
         if (ast.kind == ExprKind::InSubquery) {
           ExprAst out = ast;
@@ -3077,7 +3078,7 @@ Relation PlanSetOp(PlannerState& st, const SetOpAst& op,
 }  // namespace
 
 Relation PlanQuery(PlannerState& st, const QueryAst& ast, const Relation* aggregate_parent) {
-  detail::CheckStack(ast.ast_depth);
+  detail::CheckStack(ast.nesting);
   // Bind CTEs once and push onto CTE scope stack (so multiple references share the same Query node!).
   std::vector<CteEntry> frame;
   if (!ast.ctes.empty()) {
@@ -3280,6 +3281,7 @@ ExprAst CastTo(ExprAst value, const Type& type, Position pos) {
   cast.resolved_type = std::make_shared<const Type>(type);
   cast.ast_depth = value.ast_depth + 1;
   cast.args.push_back(std::move(value));
+  SetNesting(cast);
   return cast;
 }
 
@@ -3324,6 +3326,7 @@ QueryAst InsertQuery(const QueryAst& source, const Schema& table, const std::vec
   from->subquery = inner;
   for (size_t j = 0; j < source_count; ++j) from->column_aliases.push_back("__insert_c" + std::to_string(j));
   from->ast_depth = inner->ast_depth + 1;
+  SetNesting(*from);
 
   SelectAst outer_select;
   outer_select.pos = pos;
@@ -3348,6 +3351,7 @@ QueryAst InsertQuery(const QueryAst& source, const Schema& table, const std::vec
   outer.pos = pos;
   outer.body = std::move(outer_select);
   outer.ast_depth = from->ast_depth + 2;
+  SetNesting(outer);
   return outer;
 }
 
@@ -3447,6 +3451,7 @@ QueryAst SelectFrom(std::shared_ptr<TableRefAst> from, std::vector<SelectItemAst
   query.pos = pos;
   query.body = std::move(select);
   query.ast_depth = depth + 2;
+  SetNesting(query);
   return query;
 }
 
@@ -3500,6 +3505,7 @@ PreparedRewrite PrepareRewrite(const detail::SessionCatalog& cat, const Statemen
       keep.args.push_back(ColumnRef(kRowNumber, pos));
       keep.subquery = MatchingRows(name, *where, pos);
       keep.ast_depth = keep.subquery->ast_depth + 1;
+      SetNesting(keep);
     } else {
       keep.kind = ExprKind::Boolean;  // DELETE without WHERE keeps no rows
       keep.pos = pos;
@@ -3563,6 +3569,7 @@ PreparedRewrite PrepareRewrite(const detail::SessionCatalog& cat, const Statemen
     matched->alias = kMatched;
     matched->subquery = std::make_shared<QueryAst>(SelectFrom(RewriteSourceRef(name, pos), std::move(matched_items), *where, pos));
     matched->ast_depth = matched->subquery->ast_depth + 1;
+    SetNesting(*matched);
     ExprAst on;
     on.kind = ExprKind::Binary;
     on.pos = pos;
@@ -3578,6 +3585,7 @@ PreparedRewrite PrepareRewrite(const detail::SessionCatalog& cat, const Statemen
     join->right = std::move(matched);
     join->on = std::move(on);
     join->ast_depth = std::max(join->left->ast_depth, join->right->ast_depth) + 1;
+    SetNesting(*join);
     from = std::move(join);
 
     // One scan finds, changes and counts the matching rows.

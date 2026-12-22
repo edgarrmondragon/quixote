@@ -25,9 +25,19 @@ struct Position {
 // The tallest expression tree the recursive binder accepts: 1000 chained operators,
 // DuckDB's default max_expression_depth, have height 1001.
 inline constexpr uint32_t kMaxAstDepth = 1001;
+// The most levels in a whole statement, whatever they are: expressions, joins, set operations
+// and subqueries. Destroying this many also fits a thread of 512 KiB.
+inline constexpr uint32_t kMaxNesting = 2000;
 struct ExprAst;
+struct TableRefAst;
+struct QueryAst;
 // Joins the terms of a long AND or OR, both associative, into a tree of little depth.
 ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms);
+// Sets `nesting` from the parts of a node, which have theirs. Fails when the statement would
+// be too deep for the stack that is left, so that walking, copying or destroying it is safe.
+void SetNesting(ExprAst& expr);
+void SetNesting(TableRefAst& table);
+void SetNesting(QueryAst& query);
 
 struct ExprAst;
 struct QueryAst;
@@ -86,6 +96,7 @@ struct ExprAst {
   std::shared_ptr<const Type> resolved_type;
   // Subtree height tracked during parsing to bound recursive traversals and destruction.
   uint32_t ast_depth = 1;
+  uint32_t nesting = 1;  // the same, through subqueries and every other part
 };
 
 struct OrderAst {
@@ -153,6 +164,7 @@ struct TableRefAst {
   std::optional<ExprAst> on;
   std::vector<std::string> using_cols;
   uint32_t ast_depth = 1;
+  uint32_t nesting = 1;
   // Set only by the planner: reads PlannerState::rewrite_source, never a catalog name.
   bool rewrite_source = false;
 };
@@ -204,6 +216,7 @@ struct QueryAst {
   std::optional<uint64_t> limit;
   uint64_t offset = 0;
   uint32_t ast_depth = 1;
+  uint32_t nesting = 1;
 };
 
 struct ExplainAst {

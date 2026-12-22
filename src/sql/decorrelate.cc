@@ -330,7 +330,7 @@ bool TryExtractConstTimestamp(const PlannerState& st, const std::vector<ColumnRe
     }
     // Constant DATE +/- sub-day INTERVAL promotes to TIMESTAMP(us).
     std::chrono::sys_days dbase;
-    if (TryExtractConstDate(st, cols, ast.args[0], dbase) && ast.args[1].kind == ExprKind::Interval) {
+    if (ast.args[1].kind == ExprKind::Interval && TryExtractConstDate(st, cols, ast.args[0], dbase)) {
       const auto u = NormalizeIntervalUnit(ast.args[1].text, ast.args[1].pos, "interval");
       if (!IsDateOnlyIntervalUnit(u)) {
         int64_t cnt = ParseSqlInt64(ast.args[1].extra, ast.args[1].pos);
@@ -484,7 +484,7 @@ bool ScopeHas(const std::vector<ColumnRef>& cols, const ExprAst& ast) {
 // subqueries keep their own scopes and are not entered.
 void BindOuterRefsToPhysical(ExprAst& ast, const std::vector<ColumnRef>& inner_cols,
                              const std::vector<ColumnRef>& outer_cols) {
-  detail::CheckStack(ast.ast_depth);
+  detail::CheckStack(ast.nesting);
   if (ast.kind == ExprKind::ScalarSubquery || ast.kind == ExprKind::Exists ||
       ast.kind == ExprKind::InSubquery || ast.kind == ExprKind::QuantifiedSubquery) {
     for (auto& a : ast.args) BindOuterRefsToPhysical(a, inner_cols, outer_cols);
@@ -1817,7 +1817,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
 BoundVal BindExpr(PlannerState& st, const ExprAst& ast, const std::vector<ColumnRef>& cols,
                   GroupEnv* group_env, std::vector<WindowBinding>* windows,
                   std::optional<Type> expected_type) {
-  detail::CheckStack(ast.ast_depth);
+  detail::CheckStack(ast.nesting);
   const uint64_t refs_before = st.param_refs_seen;
   auto val = BindExprNode(st, ast, cols, group_env, windows, expected_type);
   if (st.inferred_params && st.params.empty() && st.param_refs_seen != refs_before) {
@@ -2823,6 +2823,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
         synthetic.pos = ast.pos;
         synthetic.text = "%";
         synthetic.args = ast.args;
+        SetNesting(synthetic);
         return BindExpr(st, synthetic, cols, group_env, windows, expected_type);
       }();
       if (fn == "pi") {
@@ -4395,6 +4396,7 @@ std::optional<ExprAst> DecorrelateInSubquery(PlannerState& st, Relation& rel, co
       compare.pos = in_ast.pos;
       compare.text = negated ? "!=" : "=";
       compare.args = {probe_ast, DecorrelateOneScalar(st, rel, scalar, false)};
+      SetNesting(compare);
       return compare;
     }
   }
@@ -4763,6 +4765,7 @@ ExprAst DecorrelateInMark(PlannerState& st, Relation& rel, const ExprAst& in_ast
       compare.pos = in_ast.pos;
       compare.text = negated ? "!=" : "=";
       compare.args = {probe_ast, DecorrelateOneScalar(st, rel, scalar, false)};
+      SetNesting(compare);
       return compare;
     }
   }
@@ -5121,6 +5124,7 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
       compare.pos = q_ast.pos;
       compare.text = op;
       compare.args = {probe_ast, DecorrelateOneScalar(st, rel, scalar, false)};
+      SetNesting(compare);
       return compare;
     }
   }
@@ -5322,7 +5326,7 @@ ExprAst DecorrelateQuantifiedMark(PlannerState& st, Relation& rel, const ExprAst
 
 ExprAst RewriteScalarsInExpr(PlannerState& st, Relation& rel, const ExprAst& expr,
                              const ExprAst* top_conjunct) {
-  detail::CheckStack(expr.ast_depth);
+  detail::CheckStack(expr.nesting);
   if (expr.kind == ExprKind::ScalarSubquery) {
     const bool strict = top_conjunct && IsStrictNullRejectingConjunct(*top_conjunct, &expr);
     return DecorrelateOneScalar(st, rel, expr, strict);

@@ -1410,6 +1410,7 @@ Binding BindCoalesce(const ExprNode& root, const BoundPlan& input, const BindRed
   // evaluation tree. Pairwise promotion would depend on the argument order.
   std::vector<Binding> terms;
   auto collect = [&](auto& self, const ExprNode& node) -> void {
+    CheckStack();
     if (node.op != op) {
       terms.push_back(Bind(node, input, false, extract));
       return;
@@ -1448,6 +1449,7 @@ Binding BindCoalesce(const ExprNode& root, const BoundPlan& input, const BindRed
   }
   auto next = terms.begin();
   auto combine = [&](auto& self, const ExprNode& node) -> Binding {
+    CheckStack();
     if (node.op != op) return std::move(*next++);
     auto left = self(self, *node.left);
     auto right = self(self, *node.right);

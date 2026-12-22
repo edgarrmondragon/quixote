@@ -440,8 +440,9 @@ for the per-query numbers and 1 to 64 core scaling.
   [#119](https://github.com/kenn-io/quixote/issues/119) (see
   [Contribute with your agent](contribute.md)).
 - **Nesting depth.** A statement that nests too deeply raises an error. The
-  limits are 1,000 levels for a chain of one operator, such as `a + b + c`, 1,000
-  `WHEN` branches in a `CASE`, and 128 levels for parentheses and function calls.
+  limits are 1,000 levels for a chain of one operator, such as `a + b + c`, just
+  under 1,000 `WHEN` branches in a `CASE`, about 125 levels for parentheses and
+  function calls, and 2,000 levels for everything in a statement together.
   A subquery counts twice. `AND`, `OR` and `IN` lists may be as long as you like.
   A thread with a small stack reaches the limit sooner. With 512 KiB, which macOS
   gives to threads that a C or C++ program starts, expect about 300 additions, 30

@@ -64,7 +64,7 @@ if sys.argv[1] == "session":
 else:
     import quixote.adbc
 
-    with quixote.adbc.connect() as connection, connection.cursor() as cursor:
+    with quixote.adbc.connect(db_kwargs={"quixote.cpu_threads": "2"}) as connection, connection.cursor() as cursor:
         cursor.adbc_ingest("t", table, mode="create")
 
         def query(sql):

@@ -29,8 +29,8 @@ inline constexpr size_t kFrameScale = 1;
 #endif
 // What the functions below a check may use. The largest frame in the engine is 12 KB.
 inline constexpr size_t kStackReserve = kFrameScale * 64 * 1024;
-// What walking, copying or destroying a syntax tree takes for each level, with room to spare.
-inline constexpr size_t kStackPerLevel = kFrameScale * 512;
+// The most that walking, copying or destroying a syntax tree takes for each level.
+inline constexpr size_t kStackPerLevel = kFrameScale * 640;
 
 // The bytes the calling thread can still use, or SIZE_MAX on a stack the system does not
 // know, such as that of a fiber.
@@ -42,10 +42,10 @@ inline void CheckStack(size_t levels = 0) {
   if (StackLeft() < kStackReserve + levels * kStackPerLevel) ThrowStackDepth();
 }
 
-// The depth a syntax tree may have on this thread, at most `most`.
+// The depth a syntax tree may have on this thread, at most `most`. It leaves room to plan it.
 inline size_t DepthLimit(size_t most) noexcept {
   const size_t left = StackLeft();
-  return left <= kStackReserve ? 0 : std::min(most, (left - kStackReserve) / (2 * kStackPerLevel));
+  return left <= kStackReserve ? 0 : std::min(most, (left - kStackReserve) / (kFrameScale * 1024));
 }
 
 // Releases the root of a tree. A node that this frees hands its own children to the outermost
