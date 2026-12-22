@@ -46,7 +46,7 @@ from benchmarks.tpch.cpus import (
 )
 from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
 
-DEFAULT_ENGINES = ("quixote-sql", "duckdb", "datafusion", "chdb")
+DEFAULT_ENGINES = ("quixote-sql", *CONFIGURATIONS, "datafusion", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS, "datafusion", "chdb")
 NAMES = {

@@ -30,15 +30,16 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch.cpus import core_count, default_thread_counts  # noqa: E402
 
-ENGINES = ("quixote", "polars", "duckdb", "acero", "datafusion")
-SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", "duckdb", "chdb", "acero", "datafusion")
+ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
+SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
 NAMES = {
     "quixote": "Quixote",
     "quixote-sql": "Quixote (SQL)",
     "polars": "Polars",
-    "duckdb": "DuckDB",
+    **{name: config.label for name, config in CONFIGURATIONS.items()},
     "chdb": "chDB",
     "acero": "Acero",
     "datafusion": "DataFusion",

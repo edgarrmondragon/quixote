@@ -52,7 +52,7 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", "duckdb", "acero", "datafusion")
+ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
 QUIXOTE_ENGINES = ("quixote", "quixote-sql", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
 
