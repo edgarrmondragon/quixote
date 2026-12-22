@@ -645,6 +645,7 @@ def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
     assert error.value.stderr == "exit code 3"
 
 
+CHECKS = ("client_checks", "file_reads")
 FAILING_RUNNER = """
 import sys
 sys.path.insert(0, {root!r})
@@ -677,8 +678,8 @@ def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(tmp_path: Path, 
     (data / "manifest.json").write_text(json.dumps({"scale": "1", "dataset": "small", "rows": 1, "partitions": 1, "tables": {}, "queries": {}}))
     monkeypatch.setattr(sys, "argv", ["suite.py", "--data-dir", str(data), "--out-dir", str(out), "--engines", f"{broken},{sound}",
                                       "--threads", "1", "--runs", "1", "--pin", "none"])
-    for _ in range(2):  # Running it again retries the failed engine and keeps one record of it.
-        out.mkdir(exist_ok=True)
+    out.mkdir()
+    for again in (False, True):  # Running it again retries the failed engine and keeps one record of it.
         (out / f"{broken}-1t.json").write_text("{}")  # An earlier result that no longer counts.
         with pytest.raises(SystemExit, match=f"{broken} at 1 threads failed"):
             suite.main()
@@ -686,7 +687,13 @@ def test_an_engine_that_fails_is_recorded_and_the_next_one_runs(tmp_path: Path, 
         assert runs[broken]["status"] == "failed" and "result" not in runs[broken] and not (out / f"{broken}-1t.json").exists()
         assert runs[broken]["error"] == "ValueError: cannot read x.parquet Query Q02 failed."
         assert runs[sound]["result"] == f"{sound}-1t.json" and (out / f"{sound}-1t.json").exists()
-    assert len(json.loads((out / "suite.json").read_text())["runs"]) == 2
+        manifest = json.loads((out / "suite.json").read_text())
+        assert len(manifest["runs"]) == 2
+        assert {kind: set(manifest[kind]) for kind in CHECKS if kind in manifest} == ({kind: {sound} for kind in CHECKS} if again else {})
+        # Both engines were checked earlier. The next run does no checks, and may keep only those whose result is still there.
+        made_for = {sound: runs[sound]["sha256"], broken: hashlib.sha256(b"{}").hexdigest()}
+        manifest.update({kind: {engine: {"ok": True, "script_sha256": digest} for engine, digest in made_for.items()} for kind in CHECKS})
+        (out / "suite.json").write_text(json.dumps(manifest))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and process groups")

@@ -121,9 +121,6 @@ def test_a_trace_without_the_expected_marks_is_an_error(tmp_path: Path, monkeypa
     (tmp_path / "duckdb-64t.json").write_text("another result at 64 threads")
     suite.count_reads(["duckdb"], 64, args, [], manifest, lambda: None, command)
     assert seen == ["duckdb"] * 3
-    (tmp_path / "duckdb-64t.json").unlink()
-    suite.count_reads(["duckdb"], 64, args, [], manifest, lambda: None, command)
-    assert seen == ["duckdb"] * 3 and manifest["file_reads"] == {}
     queries.append("Q03")
     with pytest.raises(RuntimeError, match="does not show the start of every timed query"):
         suite.count_reads(["duckdb"], 4, args, [], manifest, lambda: None, command)

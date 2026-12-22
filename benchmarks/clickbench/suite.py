@@ -52,6 +52,7 @@ from benchmarks.tpch.suite import (
     run_engine,
     runner_environment,
     source_revision,
+    write_manifest,
 )
 
 DEFAULT_ENGINES = ("quixote-sql-open", "duckdb-metadata-cache", "datafusion-pushdown", "chdb")
@@ -349,9 +350,7 @@ def main() -> None:
         manifest = {"runs": [], **expected_config, "host": harness.host_info()}
 
     def save_manifest() -> None:
-        tmp = manifest_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(manifest, indent=2) + "\n")
-        tmp.replace(manifest_path)
+        write_manifest(manifest_path, manifest)
 
     save_manifest()
 

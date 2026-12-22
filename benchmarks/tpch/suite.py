@@ -303,6 +303,18 @@ def last_words(text: str) -> str:
     return " ".join(lines[start:][-4:])[-1000:].replace(f"{REPO_ROOT}/", "").replace(str(Path.home()), "~")
 
 
+def write_manifest(path: Path, manifest: dict) -> None:
+    """Save a sweep's record. A client check or read count stays only as long as the result it was made for."""
+    results = {run["sha256"] for run in manifest["runs"] if "sha256" in run}
+    for kind in ("client_checks", "file_reads"):
+        checks = manifest.get(kind, {})
+        for engine in [e for e, check in checks.items() if check.get("script_sha256") not in results]:
+            del checks[engine]
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2) + "\n")
+    tmp.replace(path)
+
+
 def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
                   manifest: dict, save: Callable[[], None]) -> list[str]:
     """Time each engine through its own client too. Returns the engines that our script slows down."""
@@ -313,8 +325,6 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         ours = args.out_dir / f"{engine}-{threads}t.json"
         if not ours.exists():
             print(f"{engine} has no result at {threads} threads, so its client has nothing to be compared with", flush=True)
-            checks.pop(engine, None)
-            save()
             continue
         digest = hashlib.sha256(ours.read_bytes()).hexdigest()
         if checks.get(engine, {}).get("script_sha256") == digest:
@@ -358,8 +368,6 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
         timed = args.out_dir / f"{engine}-{threads}t.json"
         if not timed.exists():  # It failed or ran into the time limit, which strace has not.
             print(f"{engine} has no result at {threads} threads, so its reads are not counted", flush=True)
-            recorded.pop(engine, None)
-            save()
             continue
         digest = hashlib.sha256(timed.read_bytes()).hexdigest()
         if recorded.get(engine, {}).get("script_sha256") == digest:
@@ -488,9 +496,7 @@ def main() -> None:
     manifest.update(expected)
 
     def save_manifest() -> None:
-        tmp = manifest_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(manifest, indent=2) + "\n")
-        tmp.replace(manifest_path)
+        write_manifest(manifest_path, manifest)
 
     # An engine that timed out is not tried again at that thread count or below.
     timed_out = {r["engine"]: r["threads"] for r in manifest["runs"] if r.get("status") == "timed_out"}
