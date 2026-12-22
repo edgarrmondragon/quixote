@@ -154,6 +154,25 @@ def test_python_pair_aggregates():
                                   "first(v)": [None, 1], "slope": [0.5, pytest.approx(NAN, nan_ok=True)], "cov": [1.0, None]}
 
 
+@pytest.mark.parametrize("call", [
+    "first(?)", "first(? ORDER BY v)", "last(? ORDER BY v)", "any_value(? ORDER BY v)", "arg_max(?, v)",
+    "arg_min(?, v ORDER BY s) FILTER (WHERE v > 1)",
+])
+def test_bound_parameters_as_the_returned_value(call):
+    adbc_dbapi = pytest.importorskip("adbc_driver_manager.dbapi")
+    import quixote.adbc as qadbc
+
+    with adbc_dbapi.connect(driver=str(qadbc.driver_path()), entrypoint="AdbcDriverInit") as conn, conn.cursor() as cur:
+        cur.adbc_ingest("t", pa.table({"v": [1, 2, 3], "s": ["a", "b", "c"]}))
+        # The type comes from where the result is used, as for any_value(?).
+        for other, kind, value in (("DATE '2024-01-01'", pa.date32(), date(2025, 6, 7)), ("'text'", pa.string(), "x"),
+                                   ("1.5::DOUBLE", pa.float64(), 2.5)):
+            query = f"SELECT coalesce({call}, {other}) FROM t"
+            assert [field.type for field in cur.adbc_prepare(query)] == [kind], query
+            cur.execute(query, parameters=(value,))
+            assert cur.fetchall() == [(value,)], query
+
+
 def test_pair_aggregates_combine_partial_groups(tmp_path):
     # Four rows for each group, in different batches. The strings make the groups outgrow the smaller limit.
     rows = 1200

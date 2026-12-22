@@ -1466,6 +1466,13 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
   bool is_count = false;
   bool defer_type = false;
   std::vector<size_t> untyped_params;
+  // An untyped argument that the aggregate returns takes its type from where the result is used.
+  const auto type_returned = [&](BoundVal& v) {
+    if (!v.is_untyped_null) return;
+    defer_type = st.inferred_params && st.params.empty();
+    if (defer_type) CollectUntypedParams(v, untyped_params);
+    v = DefaultUntypedNull(st, std::move(v), Type::Int32);
+  };
 
   if (fn == "count") {
     is_count = true;
@@ -1503,6 +1510,7 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
     if (arguments < 1 || arguments > (text ? 2 : 1))
       Fail(ast.pos, fn + (text ? " requires 1 or 2 arguments" : " requires 1 argument"));
     auto v = bind_arg(ast.args[0]);
+    if (first) type_returned(v);
     if (v.is_untyped_null) v = DefaultUntypedNull(st, std::move(v), text ? Type(Type::Utf8) : Type(Type::Int32));
     if (text && !v.type.has_byte_offsets()) v = CoerceTo(st, std::move(v), Type::Utf8, ast.args[0].pos);
     std::string separator = ",";
@@ -1522,6 +1530,7 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
       Fail(ast.pos, fn + " requires 2 arguments", extreme && arguments == 3 ? ErrorCode::NotImplemented : ErrorCode::Invalid);
     if (pair && ast.flag) Fail(ast.pos, fn + "(DISTINCT ...) is not supported", ErrorCode::NotImplemented);
     auto a = bind_arg(ast.args[0]), b = bind_arg(ast.args[1]);
+    if (extreme) type_returned(a);
     for (auto* v : {&a, &b})
       if (v->is_untyped_null) *v = DefaultUntypedNull(st, std::move(*v), pair ? Type(Type::Float64) : Type(Type::Int32));
     if (pair) {
@@ -1552,9 +1561,7 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
       if (numeric_agg || IsBitwiseName(fn)) {
         v = CoerceTo(st, std::move(v), numeric_agg ? Type::Float64 : Type::Int64, value_ast.pos);
       } else {
-        defer_type = st.inferred_params && st.params.empty();
-        if (defer_type) CollectUntypedParams(v, untyped_params);
-        v = DefaultUntypedNull(st, std::move(v), Type::Int32);
+        type_returned(v);
       }
     }
     Expr inner = filter_cond ? IfElse(*filter_cond, std::move(v.expr), LitNull(v.type)) : std::move(v.expr);
