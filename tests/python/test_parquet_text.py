@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Text in Parquet files must be valid UTF-8, whatever page holds it and whatever reads it."""
 import os
+import random
 import re
 
 import duckdb
@@ -184,6 +185,74 @@ def test_every_string_of_a_batch_counts(tmp_path, encoding):
         with qe.Runtime(cpu_threads=1, io_threads=1) as runtime, qe.Session(runtime) as session:
             with pytest.raises(ValueError, match=MESSAGE):
                 session.scan_parquet(path).select("name").collect()
+
+
+def _is_text(value):
+    try:
+        value.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def _random_text(rng):
+    """Text that changes between characters of one to four bytes, often with one damaged spot."""
+    whole = ["a", "x" * 40, "é", "ж" * 20, "жизнь ", "€", "“" * 12, "😀", "\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff"]
+    pieces = [rng.choice(whole).encode() for _ in range(rng.randrange(1, 14))]
+    if rng.random() < .6:
+        pieces.insert(rng.randrange(len(pieces) + 1), rng.choice([*INVALID.values(), b"\xc1\xbf", b"\xe2", b"\xf0", b"\xff"]))
+    return b"".join(pieces)
+
+
+def _text_around_a_block_end():
+    """Damage and whole characters that end at, or cross, the end of a block of 64 bytes, between texts of each kind."""
+    # The last kind has one longer character, but none in the vector at the end of the block.
+    for first, fill in (("", "a"), ("", "é"), ("", "€"), ("€", "é")):
+        for start in range(60, 65):
+            count, pad = divmod(start - len(first.encode()), len(fill.encode()))
+            before = first.encode() + b"a" * pad + fill.encode() * count
+            for middle in [*INVALID.values(), b"\xc1", b"\xe2", b"\xf0", "é".encode(), "€".encode(), "😀".encode()]:
+                for after in ("", "b" * 70, "é" * 40, "€" * 30):
+                    yield before + middle + after.encode()
+
+
+def test_text_against_the_decoder_of_python(tmp_path):
+    # The check has separate code for ASCII, for two-byte and for longer characters,
+    # and for each kind of processor. Rows are read one at a time.
+    rng = random.Random(3)
+    values = [*_text_around_a_block_end(), *(_random_text(rng) for _ in range(500))]
+    expected = [_is_text(value) for value in values]
+    path = str(tmp_path / "bad.parquet")
+    pq.write_table(pa.table({"name": _strings(values), "i": range(len(values))}), path, use_dictionary=False, write_statistics=["i"])
+    with qe.Runtime(cpu_threads=1, io_threads=1) as runtime, qe.Session(runtime) as session:
+        table = session.scan_parquet(path)
+        for i, valid in enumerate(expected):
+            query = table.filter(qe.col("i") == i).select("name")
+            if valid:
+                assert pa.table(query.collect())["name"].to_pylist() == [values[i].decode()]
+            else:
+                with pytest.raises(ValueError, match=MESSAGE):
+                    query.collect()
+
+
+def test_random_dictionaries_against_the_decoder_of_python(tmp_path):
+    # One check runs across several entries and the lengths between them.
+    rng = random.Random(4)
+    seen = set()
+    with qe.Runtime(cpu_threads=1, io_threads=1) as runtime, qe.Session(runtime) as session:
+        for _ in range(300):
+            values = [value if _is_text(value) or rng.random() < .3 else b"ok" for value in (_random_text(rng) for _ in range(6))]
+            path = str(tmp_path / "bad.parquet")
+            pq.write_table(pa.table({"name": _strings(values)}), path, use_dictionary=True, write_statistics=False)
+            valid = all(map(_is_text, values))
+            seen.add(valid)
+            query = session.scan_parquet(path)
+            if valid:
+                assert pa.table(query.collect())["name"].to_pylist() == [value.decode() for value in values]
+            else:
+                with pytest.raises(ValueError, match=MESSAGE):
+                    query.collect()
+    assert seen == {True, False}
 
 
 @pytest.mark.parametrize("encoding", ENCODINGS)

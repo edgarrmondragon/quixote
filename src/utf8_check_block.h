@@ -8,6 +8,8 @@
 // Instruction Per Byte" (2021). Three table lookups on the nibbles of adjacent
 // bytes classify every two-byte error. Longer sequences then only need the count
 // of their continuation bytes.
+// Like the simdutf library, which implements the algorithm for many processors,
+// this works on blocks of 64 bytes and leaves ASCII blocks early.
 namespace quixote::detail::utf8_block {
 inline constexpr uint8_t too_short = 1, too_long = 2, overlong_3 = 4, too_large = 8, surrogate = 16,
                          overlong_2 = 32, too_large_1000 = 64, overlong_4 = 64, two_conts = 128;
