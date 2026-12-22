@@ -402,6 +402,7 @@ def main() -> None:
             env.pop("VIRTUAL_ENV", None)
             busy_before = busy_cpu_seconds(mon_cpus)
             child_before = children_cpu_seconds()
+            started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             t0 = time.monotonic()
             print(f"\n==> {engine} {threads}t", flush=True)
             completed = run_engine(cmd, env, args.run_timeout)
@@ -419,6 +420,7 @@ def main() -> None:
                 "engine": engine,
                 "threads": threads,
                 "status": "ok" if completed else "timeout",
+                "started_utc": started_utc,
                 "elapsed_s": round(elapsed, 2),
                 "other_busy_cpus": other_cpu,
                 "pinned_cpus": pinned,

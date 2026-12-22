@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -245,6 +246,7 @@ def test_suite_resume_rejects_incompatible_provenance_and_unpinned_monitors_sibl
     assert (cached["engine"], cached["settings"]["parquet_metadata_cache"]) == ("duckdb-metadata-cache", True)
     runs = {r["engine"]: r for r in json.loads((out_dir / "suite.json").read_text())["runs"]}
     assert set(runs) == {"duckdb", "duckdb-metadata-cache"}
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:]{8}Z", r["started_utc"]) for r in runs.values())
     assert runs["duckdb-metadata-cache"]["shared"] and str(tmp_path / "machine.lock") not in json.dumps(runs)
 
     # Unpinned monitoring expands allowed CPUs to include SMT hardware siblings.
