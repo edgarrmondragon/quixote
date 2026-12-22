@@ -42,9 +42,11 @@ void SetNesting(QueryAst& query);
 struct ExprAst;
 struct QueryAst;
 struct WindowAst;
+struct Relation;
 
 enum class ExprKind : uint8_t {
   Column,
+  Outer,  // set only by the planner: a column of the outer query, by `physical`, constant within the subquery
   Star,
   Number,
   String,
@@ -153,6 +155,7 @@ struct TableRefAst {
   std::string alias;
   std::vector<std::string> column_aliases;
   std::shared_ptr<QueryAst> subquery;
+  bool lateral = false;  // the subquery can read the tables to its left
   bool parenthesized = false;  // (SELECT ...) LIMIT ...: the subquery is the query itself, not a table
   std::vector<std::vector<ExprAst>> values_rows;
   std::vector<ExprAst> func_args;
@@ -167,6 +170,8 @@ struct TableRefAst {
   uint32_t nesting = 1;
   // Set only by the planner: reads PlannerState::rewrite_source, never a catalog name.
   bool rewrite_source = false;
+  // Set only by the planner: rows that are planned already.
+  std::shared_ptr<const Relation> planned;
 };
 
 struct CteAst {
