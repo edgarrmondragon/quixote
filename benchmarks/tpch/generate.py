@@ -27,12 +27,16 @@ import statistics
 import sys
 import tempfile
 import time
+import warnings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks.tpch.spec import TPCH_SPECS, TPCH_TABLES
+
+# As in bench_duckdb.py. The warning is about one extra copy of the result.
+warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
 
 
 def sha256_file(path: Path) -> str:
@@ -126,11 +130,12 @@ def generate_dataset(
                     [str(golden_file)],
                 )
                 # Timed reference runs on the Parquet views (Arrow table materialization
-                # matches Quixote's pa.table(query.collect()) boundary).
+                # matches Quixote's pa.table(query.collect()) boundary). Here and in
+                # retime_dataset, con.sql() would plan the query twice inside the timer.
                 samples_ms: list[float] = []
                 for _ in range(timing_runs):
                     t0 = time.perf_counter()
-                    pq_con.sql(sql).to_arrow_table()
+                    pq_con.execute(sql).to_arrow_table()
                     samples_ms.append((time.perf_counter() - t0) * 1000.0)
 
                 golden_lit = _sql_string_literal(golden_file.as_posix())
@@ -239,7 +244,7 @@ def retime_dataset(
                 samples_ms: list[float] = []
                 for _ in range(timing_runs):
                     t0 = time.perf_counter()
-                    pq_con.sql(sql).to_arrow_table()
+                    pq_con.execute(sql).to_arrow_table()
                     samples_ms.append((time.perf_counter() - t0) * 1000.0)
                 entry["duckdb_median_ms"] = round(statistics.median(samples_ms), 3)
                 entry["duckdb_min_ms"] = round(min(samples_ms), 3)
