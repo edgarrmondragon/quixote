@@ -1292,10 +1292,10 @@ def render_clickbench_summary_svg(
                 f"ClickBench summary panel {title!r} has incompatible dataset or run count "
                 f"(rows={s.get('rows')}, partitions={s.get('partitions')}, timed_runs={s.get('timed_runs')})"
             )
-        if _files_label(s) != _files_label(first_suite):
+        if not s.get("files_sha256") or s["files_sha256"] != first_suite.get("files_sha256"):
             raise ValueError(
-                f"ClickBench summary panel {title!r} uses {_files_label(s)}, "
-                f"which differs from {_files_label(first_suite)} in the first panel"
+                f"ClickBench summary panel {title!r} did not read the files of the first panel, "
+                "or a suite.json does not say which files it read"
             )
         q_label = _quixote_rev_label(data)
         if q_label != first_q_label:
@@ -1713,7 +1713,7 @@ def main() -> None:
                         help="Verified same-host suite directory providing static competitor engine baselines "
                              "(repeatable; used with --scaling-dir or --clickbench-scaling-dir)")
     parser.add_argument("--exclude-engine", action="append", default=None,
-                        help="Engine key to omit from rendered scaling/summary charts (repeatable; used with --scaling-dir or --clickbench-scaling-dir)")
+                        help="Engine or configuration to leave out of every chart and summary panel (repeatable)")
     parser.add_argument("--prefix", default=None,
                         help="Filename prefix override for --scaling-dir outputs (default: tpch-sf<scale>)")
     parser.add_argument("--cpu-label", default=None,
@@ -1733,8 +1733,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.baseline_dir is not None and args.scaling_dir is None and args.clickbench_scaling_dir is None:
         parser.error("--baseline-dir requires --scaling-dir or --clickbench-scaling-dir")
-    if args.exclude_engine is not None and args.scaling_dir is None and args.clickbench_scaling_dir is None:
-        parser.error("--exclude-engine requires --scaling-dir or --clickbench-scaling-dir")
+    if args.exclude_engine is not None and not (args.scaling_dir or args.clickbench_scaling_dir or args.clickbench_summary):
+        parser.error("--exclude-engine requires --scaling-dir, --clickbench-scaling-dir or --clickbench-summary")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     if args.format_comparison:
         tpch = _load_single_scaling(args.format_comparison[0])
@@ -1774,6 +1774,7 @@ def main() -> None:
                     Path(raw_path),
                     publication=not args.allow_local,
                     baseline_dir=panel_baselines,
+                    exclude_engines=set(args.exclude_engine or ()),
                 )
                 panels.append((title, subtitle, cb_data, int(raw_threads)))
             for mode in ("light", "dark"):

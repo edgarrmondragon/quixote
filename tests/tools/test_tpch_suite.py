@@ -310,6 +310,17 @@ def test_summary_lists_each_engine_total_by_thread_count(tmp_path: Path):
     assert "1 timed run per query" in lines[2]
 
 
+def test_run_refuses_two_configurations_before_it_measures(monkeypatch, capsys):
+    from benchmarks.tpch import run
+
+    monkeypatch.setattr(run, "run", lambda cmd: pytest.fail(f"started {cmd}"))
+    monkeypatch.setattr(run, "stop_children_too", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--engines", "quixote, duckdb,duckdb-metadata-cache"])
+    with pytest.raises(SystemExit):
+        run.main()
+    assert "choose one of duckdb, duckdb-metadata-cache" in capsys.readouterr().err
+
+
 def test_run_resolves_relative_paths_from_caller_cwd(tmp_path: Path, monkeypatch):
     from benchmarks.tpch import run
 

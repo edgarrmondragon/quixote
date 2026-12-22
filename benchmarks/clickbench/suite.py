@@ -4,7 +4,7 @@ Usage:
   uv run --no-sync python benchmarks/clickbench/suite.py \\
     --data-dir build/clickbench-data/partitioned \\
     --out-dir build/clickbench-results/partitioned \\
-    --engines quixote-sql,duckdb,datafusion,chdb \\
+    --engines quixote-sql-open,duckdb-metadata-cache,datafusion-pushdown,chdb \\
     --threads 64,32,16,8 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
@@ -54,7 +54,7 @@ from benchmarks.tpch.suite import (
     source_revision,
 )
 
-DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
+DEFAULT_ENGINES = ("quixote-sql-open", "duckdb-metadata-cache", "datafusion-pushdown", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS)
 NAMES = {

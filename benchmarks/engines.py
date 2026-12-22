@@ -5,6 +5,14 @@ with the best settings that its documentation offers for repeated queries on
 Parquet files. Results carry the names below. A comparison that we publish uses
 DuckDB with its metadata cache.
 
+We also tried settings that an engine's authors might suggest. In one run of
+each, none was faster by more than 2%, and some took longer:
+preserve_insertion_order, pin_threads and cache_local_files for DuckDB;
+reorder_filters and a larger statistics cache for DataFusion;
+schema_inference_make_columns_nullable, max_parsing_threads and the
+min_count_to_compile settings for ClickHouse. If you know a better setting for
+one of these engines, please tell us.
+
 An engine may keep file metadata between queries: footers, schemas, row counts.
 None may keep a result, or which rows passed a filter, from an earlier run.
 """
@@ -38,9 +46,18 @@ CONFIGURATIONS = {
         link="https://duckdb.org/docs/2.0/configuration/overview.html",
     ),
     "datafusion": Configuration("datafusion", "DataFusion", keeps="up to 50 MB of footers, and statistics"),
-    "datafusion-tuned": Configuration(
+    # Two settings from its tuning guide. At 64 threads the larger cache helped TPC-H SF 100
+    # (42.5 s, from 47.6 s). Pushdown helped ClickBench (11.3 s, from 13.0 s) and not TPC-H.
+    "datafusion-metadata-cache": Configuration(
         "datafusion",
-        "DataFusion (tuned)",
+        "DataFusion (metadata cache)",
+        {"datafusion.runtime.metadata_cache_limit": "'4G'"},
+        keeps="footers and statistics",
+        link="https://datafusion.apache.org/user-guide/configs.html#tuning-guide",
+    ),
+    "datafusion-pushdown": Configuration(
+        "datafusion",
+        "DataFusion (metadata cache, pushdown)",
         {"datafusion.execution.parquet.pushdown_filters": "true",
          "datafusion.runtime.metadata_cache_limit": "'4G'"},
         keeps="footers and statistics",
