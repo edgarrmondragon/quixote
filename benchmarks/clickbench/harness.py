@@ -137,10 +137,12 @@ def time_queries(
     manifest = load_manifest(data_dir)
     records: list[dict] = []
     turns = Turns.from_environment()
-    for qid in queries if queries is not None else sorted(CLICKBENCH_SPECS):
+    selected = queries if queries is not None else sorted(CLICKBENCH_SPECS)
+    for qid in selected:
         qname = f"Q{qid:02d}"
+        turn: dict = {}
         try:
-            with turns.query() as turn:
+            with turns.query(last=qid == selected[-1]) as turn:
                 warm = execute(qid)
                 verify_query(
                     data_dir,
@@ -173,10 +175,10 @@ def time_queries(
                     "query": qname,
                     "status": "fail",
                     "error": f"{type(exc).__name__}: {exc}",
+                    **({"turn": turn} if turn else {}),
                 }
             )
             print(f"{qname}: FAIL ({type(exc).__name__}: {exc})", flush=True)
-    turns.end()
     return records
 
 
