@@ -8,6 +8,7 @@ JSON shape so `suite.py` and the chart renderer can read every engine alike.
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,16 @@ def normalize_sql_result(actual: pa.Table, expected: pa.Table) -> pa.Table:
 
 def load_manifest(data_dir: Path) -> dict:
     return json.loads((data_dir / "manifest.json").read_text())
+
+
+def dataset_origin(data_dir: Path) -> dict:
+    """What ties results on files rewritten by prepare_parquet.py to results on the files they came from."""
+    raw = (data_dir / "manifest.json").read_bytes()
+    rewrite = json.loads(raw).get("rewrite")
+    return {
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "rewrite": {k: rewrite[k] for k in ("source_manifest_sha256", "writer", "parquet_version")} if rewrite else None,
+    }
 
 
 def cpu_model() -> str:

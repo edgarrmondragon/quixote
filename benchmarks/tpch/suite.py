@@ -309,6 +309,7 @@ def main() -> None:
     expected = {
         "data_scale": data_manifest["scale"],
         "dataset_sha256": dataset_fingerprint(data_manifest),
+        **harness.dataset_origin(args.data_dir),
         "source": source_revision(),
         "host": harness.host_info(),
         "pin": args.pin,
