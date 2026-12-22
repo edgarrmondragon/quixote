@@ -1812,29 +1812,33 @@ class Parser {
       if (MatchSym("::")) {
         expr = ParseTypeRef(Peek().pos, std::move(expr));
       } else if (MatchSym("[")) {
-        const Position p = Peek().pos;
-        // s[a], or s[a:b] where either end can be left out.
-        std::optional<ExprAst> first;
-        if (!AtSym(":")) first = ParseExpr();
-        ExprAst sub;
-        sub.pos = p;
-        if (MatchSym(":")) {
-          sub.kind = ExprKind::Call;
-          sub.text = "array_slice";
-          auto last = AtSym("]") ? IntegerAst("-1", p) : ParseExpr();
-          SetArgs(sub, std::move(expr), first ? std::move(*first) : IntegerAst("1", p), std::move(last));
-        } else {
-          sub.kind = ExprKind::Subscript;
-          SetArgs(sub, std::move(expr), std::move(*first));
-        }
-        ExpectSym("]");
-        FinalizeExpr(sub);
-        expr = std::move(sub);
+        expr = ParseSubscript(std::move(expr));
       } else {
         break;
       }
     }
     return expr;
+  }
+
+  // value[a], or value[a:b] where either end can be left out, after the bracket.
+  QUIXOTE_OWN_FRAME ExprAst ParseSubscript(ExprAst&& value) {
+    const Position p = Peek().pos;
+    std::optional<ExprAst> first;
+    if (!AtSym(":")) first = ParseExpr();
+    ExprAst sub;
+    sub.pos = p;
+    if (MatchSym(":")) {
+      sub.kind = ExprKind::Call;
+      sub.text = "array_slice";
+      auto last = AtSym("]") ? IntegerAst("-1", p) : ParseExpr();
+      SetArgs(sub, std::move(value), first ? std::move(*first) : IntegerAst("1", p), std::move(last));
+    } else {
+      sub.kind = ExprKind::Subscript;
+      SetArgs(sub, std::move(value), std::move(*first));
+    }
+    ExpectSym("]");
+    FinalizeExpr(sub);
+    return sub;
   }
 
   static ExprAst IntegerAst(std::string_view text, Position p) {
