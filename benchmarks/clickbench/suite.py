@@ -34,7 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 from benchmarks import prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS
-from benchmarks.engines import CONFIGURATIONS
+from benchmarks.engines import CONFIGURATIONS, ran_as_configured
 from benchmarks.tpch.cpus import (
     busy_cpu_seconds,
     children_cpu_seconds,
@@ -189,7 +189,7 @@ def is_complete_report(
             return False
         if {"warmup": True, **actual_settings} != {"warmup": True, **expected_settings}:
             return False
-    if not allow_failures and summary.get("failed") != 0:
+    if not ran_as_configured(engine, report) or (not allow_failures and summary.get("failed") != 0):
         return False
     digest = hashlib.sha256(raw).hexdigest()
     recorded = next(

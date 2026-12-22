@@ -14,15 +14,19 @@ Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,
 at the highest thread count. It records both times in `suite.json` and fails if
 our script is more than 5% slower in total, or 30% for a query of 100 ms or
-more. DuckDB's client comes from PyPI. DataFusion's has to be built once:
+more. DuckDB's client comes from PyPI. DataFusion's has to be built once. The Python
+package `datafusion` 55.0.0 contains DataFusion 55.2.0, and the suite refuses to compare
+different versions:
 
 ```sh
-cargo install datafusion-cli --version 55.0.0 --locked --root build/clients
+cargo install datafusion-cli --version 55.2.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
 
 With `--count-reads` a suite also runs each engine once under `strace`, untimed,
-and records how often one query opens a file and reads its footer.
+and records how often one query opens a file and reads its footer. That works for
+DuckDB, DataFusion and Quixote. Polars and chDB map files into memory, and
+`clickhouse-local` runs all executions of a query in one process.
 
 Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
 client. chDB puts the same engine into a Python library. Its 4.5.1 release has an
@@ -55,7 +59,8 @@ again for the next one. Only CPU use during the turns counts as noise.
 
 `quixote-sql` registers Parquet paths and reads their footers for every query.
 `quixote-sql-open` registers opened scans, which keep their footers in memory
-like DuckDB's metadata cache does. `quixote-sql-open-keys` also declares the
+like DuckDB's metadata cache does. It also opens the files before the timer starts;
+the other engines open them for each query, which takes them very little time. `quixote-sql-open-keys` also declares the
 primary keys of the TPC-H specification, which Quixote then trusts without
 checking them. Published rows declare none.
 

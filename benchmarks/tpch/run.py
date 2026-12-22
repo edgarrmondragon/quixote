@@ -38,8 +38,8 @@ SUMMARY_ENGINES = ("quixote", "quixote-sql", "quixote-sql-open", "quixote-sql-op
 NAMES = {
     "quixote": "Quixote",
     "quixote-sql": "Quixote (SQL)",
-    "quixote-sql-open": "Quixote (SQL, opened scans, no keys)",
-    "quixote-sql-open-keys": "Quixote (SQL, opened scans)",
+    "quixote-sql-open": "Quixote (SQL, opened scans)",
+    "quixote-sql-open-keys": "Quixote (SQL, opened scans, declared keys)",
     "polars": "Polars",
     **{name: config.label for name, config in CONFIGURATIONS.items()},
     "acero": "Acero",

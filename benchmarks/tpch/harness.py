@@ -120,11 +120,10 @@ def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> li
     """Milliseconds until each result is complete. Freeing the result is not timed."""
     samples_ms: list[float] = []
     for _ in range(runs):
-        file_reads.mark(query)
-        t0 = time.perf_counter()
-        result = execute()
-        samples_ms.append((time.perf_counter() - t0) * 1000.0)
-        file_reads.mark()
+        with file_reads.marks(query):
+            t0 = time.perf_counter()
+            result = execute()
+            samples_ms.append((time.perf_counter() - t0) * 1000.0)
         del result
     return samples_ms
 
