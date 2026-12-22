@@ -1850,6 +1850,14 @@ class Parser {
     return expr;
   }
 
+  static ExprAst IntegerAst(std::string_view text, Position p) {
+    ExprAst number;
+    number.kind = ExprKind::Number;
+    number.pos = p;
+    number.text = text;
+    return number;
+  }
+
   // One part, or an Interval with several in args.
   ExprAst IntervalFromText(const std::string& text, Position p) {
     auto parts = ParseIntervalText(text, p);
@@ -1860,14 +1868,6 @@ class Parser {
     e.args = std::move(parts);
     FinalizeExpr(e);
     return e;
-  }
-
-  static ExprAst IntegerAst(std::string_view text, Position p) {
-    ExprAst number;
-    number.kind = ExprKind::Number;
-    number.pos = p;
-    number.text = text;
-    return number;
   }
 
   ExprAst ParseInterval(Position p) {
