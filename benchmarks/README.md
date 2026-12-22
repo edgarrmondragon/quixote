@@ -6,8 +6,9 @@
 threads and cores, check each answer, and write one result file per engine and
 thread count. `engines.py` names the configurations of DuckDB: `duckdb` has the
 default settings, and `duckdb-metadata-cache` also keeps Parquet footers in
-memory between queries. Published comparisons use the second one. A chart shows
-one configuration, names its settings, and refuses input that mixes them.
+memory between queries. The suites run the second one unless `--engines` names
+the other. A chart shows one configuration of an engine and names its settings.
+If a directory holds both, choose with `--exclude-engine`.
 
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
 same lock file to every benchmark on it:

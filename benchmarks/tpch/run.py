@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch.cpus import core_count, default_thread_counts, stop_children_too  # noqa: E402
 
-ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion")
 SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
 NAMES = {
     "quixote": "Quixote",
@@ -125,6 +125,11 @@ def main() -> None:
     parser.add_argument("--pin", choices=("physical", "none"), help="Core binding (default: physical with numactl)")
     args = parser.parse_args()
     stop_children_too()
+    engines = [e.strip() for e in args.engines.split(",")]
+    configured = [e for e in engines if e in CONFIGURATIONS]
+    if len({CONFIGURATIONS[e].engine for e in configured}) < len(configured):
+        parser.error(f"choose one of {', '.join(configured)}: the chart shows one configuration of an engine "
+                     "(benchmarks/tpch/suite.py measures several)")
 
     data_dir = (args.data_dir or REPO_ROOT / "build" / "tpch-data" / f"sf{args.scale}").resolve()
     out_dir = (args.out_dir or REPO_ROOT / "build" / "tpch-results" / f"sf{args.scale}").resolve()
@@ -177,7 +182,8 @@ def main() -> None:
 
         # A local chart states how busy the machine was and whether the checkout had
         # uncommitted changes. Only a published chart refuses such runs.
-        data = charts.load_scaling(out_dir, publication=False)
+        # The directory may hold another configuration from an earlier run.
+        data = charts.load_scaling(out_dir, publication=False, exclude_engines=set(CONFIGURATIONS) - set(engines))
         for mode in ("light", "dark"):
             (out_dir / f"scaling-{mode}.svg").write_text(charts.render_scaling_svg(data, mode))
     print(f"Results, summary.md and charts are in {out_dir}")

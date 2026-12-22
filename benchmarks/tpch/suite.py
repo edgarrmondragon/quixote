@@ -3,7 +3,7 @@
 Usage:
   uv run --no-sync python benchmarks/tpch/suite.py \\
     --data-dir build/tpch-data/sf100 --out-dir build/tpch-results/sf100 \\
-    --engines quixote,duckdb,acero,datafusion --threads 64,32,16,8,4,2,1 --runs 3
+    --engines quixote,duckdb-metadata-cache,acero,datafusion --threads 64,32,16,8,4,2,1 --runs 3
 
 Each engine runs in a fresh process for each thread count and writes JSON
 results to `<engine>-<threads>t.json`. On Linux with
@@ -53,7 +53,7 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb-metadata-cache", "acero", "datafusion")
 QUIXOTE_ENGINES = ("quixote", "quixote-sql", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
 

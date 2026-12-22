@@ -81,6 +81,15 @@ def test_results_on_rewritten_files_name_their_source(tmp_path):
     assert rewritten["rewrite"]["source_manifest_sha256"] == original["manifest_sha256"]
     assert rewritten["manifest_sha256"] != original["manifest_sha256"]
     assert rewritten["rewrite"]["parquet_version"] == "V2"
+    assert rewritten["files_sha256"] != original["files_sha256"]
+
+    # Other answers and other notes in the manifest, but the same tables.
+    manifest = json.loads((tmp_path / "source/manifest.json").read_text())
+    manifest["queries"], manifest["threads"] = {}, 99
+    (tmp_path / "source/manifest.json").write_text(json.dumps(manifest))
+    changed = harness.dataset_origin(tmp_path / "source")
+    assert changed["files_sha256"] == original["files_sha256"]
+    assert changed["manifest_sha256"] != original["manifest_sha256"]
 
 
 def test_partitioned_dataset(tmp_path):

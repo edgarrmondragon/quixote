@@ -30,6 +30,7 @@ def _write_clickbench_suite(
     ),
     commit: str = "f" * 40,
     dataset_sha256: str = "a" * 64,
+    files_sha256: str | None = "b" * 64,
     cpu_offset: int = 0,
     rows: int = 99997497,
     partitions: int = 100,
@@ -81,6 +82,7 @@ def _write_clickbench_suite(
         "rows": rows,
         "partitions": partitions,
         "dataset_sha256": dataset_sha256,
+        "files_sha256": files_sha256,
         "source": {"commit": commit, "dirty": dirty},
         "queries": [f"Q{qid:02d}" for qid in range(43)],
         "pin": pin,
@@ -111,10 +113,37 @@ def test_clickbench_charts_name_settings_and_refuse_mixed_ones(tmp_path: Path) -
     with pytest.raises(ValueError, match="default settings.*differs from.*parquet_metadata_cache"):
         charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64), ("Host B", "64c", defaults, 64)], "light")
 
-    rewrite = {"source_manifest_sha256": "0" * 64, "writer": "duckdb 2.1", "parquet_version": "V2"}
-    other_files = {**cached, "suite": {**cached["suite"], "rewrite": rewrite}}
-    with pytest.raises(ValueError, match="V2 files by duckdb 2.1, which differs from published Parquet files"):
-        charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64), ("Host B", "64c", other_files, 64)], "light")
+
+def test_summary_panels_must_have_read_the_same_files(tmp_path: Path) -> None:
+    def panel(name: str, **hashes) -> tuple:
+        return name, "64c", charts.load_clickbench(_write_clickbench_suite(tmp_path / name, **hashes)), 64
+
+    # The hash of a whole dataset covers reference answers, which differ between machines.
+    first, same_files = panel("a"), panel("b", dataset_sha256="c" * 64)
+    assert "a" in charts.render_clickbench_summary_svg([first, same_files], "light")
+    for other in (panel("other", files_sha256="d" * 64), panel("unknown", files_sha256=None)):
+        assert charts._files_label(other[2]["suite"]) == charts._files_label(first[2]["suite"])
+        with pytest.raises(ValueError, match="did not read the files of the first panel"):
+            charts.render_clickbench_summary_svg([first, other], "light")
+
+
+def test_an_excluded_configuration_leaves_every_chart_and_panel(tmp_path: Path, monkeypatch) -> None:
+    both = (("quixote-sql", "0.3.0", 250.0), ("duckdb", "2.0.1", 230.0), ("duckdb-metadata-cache", "2.0.1", 220.0))
+    hosts = [_write_clickbench_suite(tmp_path / name, engines=both) for name in ("host-a", "host-b")]
+    summary = [arg for host in hosts for arg in ("--clickbench-summary", f"{host}|64|{host.name}|64c")]
+
+    def draw(*options: str) -> dict[str, str]:
+        out = tmp_path / f"out-{len(options)}"
+        monkeypatch.setattr(sys, "argv", ["render", "--out-dir", str(out), *options])
+        charts.main()
+        return {path.name: path.read_text() for path in out.glob("*-light.svg")}
+
+    with pytest.raises(ValueError, match="duckdb and duckdb-metadata-cache; leave out all but one"):
+        draw(*summary)
+    alone = draw(*summary, "--exclude-engine", "duckdb")
+    together = draw(*summary, "--exclude-engine", "duckdb", "--clickbench-scaling-dir", str(hosts[0]))
+    assert (set(alone), len(together)) == ({"clickbench-summary-light.svg"}, 2)
+    assert all("DuckDB 2.0.1 (parquet_metadata_cache = true)" in svg for svg in (*alone.values(), *together.values()))
 
 
 def test_load_clickbench_rejects_noisy_linux_and_tampered_report(tmp_path):
