@@ -45,6 +45,7 @@ files. `v2` are the same rows, rewritten by DuckDB with Parquet V2 encodings
 
 | Directory | What it holds |
 | --- | --- |
+| `*/epyc-7763/2026-12-22-duckdb-2.0.1/` | DuckDB 2.0.1 on one socket of the server at 64, 32, 16 and 8 threads: TPC-H SF 100 and ClickBench on both sets of files, with `parquet_metadata_cache = true` in two rounds that agree within 1.5%, and with defaults on `v1`. `clickbench/.../duckdb-v1/` is a control: V1 files that DuckDB wrote. `round-1-8t` belongs to `round-1`. `clients/` holds the same queries through DuckDB's own client, which took between 2.3% less and 0.5% more time than our script. |
 | `*/ryzen-ai-9-hx-370/2026-12-22-duckdb-2.0.1/` | DuckDB 2.0.1 with `parquet_metadata_cache = true` on the mini-PC at 12 and 8 threads: TPC-H SF 1, 10 and 100, and ClickBench, on both sets of files. No run read more than 1.4 GB from disk, and none spilled. |
 | `tpch/m5max/2026-12-22-{duckdb-2.0.1,chdb-4.5.1,polars-2.2.0}/` | TPC-H SF 1, 10 and 100 on the laptop at 18 and 8 threads, two rounds: DuckDB with `parquet_metadata_cache = true` on both sets of files, chDB without remembered join sizes and Polars on `v1`. Not published. A system service of macOS used about one core beside many of these runs. The two rounds agree within 4%, but not DuckDB's at SF 10, which differ by up to 16% and need another round. |
 
