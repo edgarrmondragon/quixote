@@ -798,6 +798,7 @@ def test_a_local_chart_says_what_was_measured_and_hides_no_failure(tmp_path: Pat
     import publish_benchmarks
 
     sweep = _scaling_dir(tmp_path, "sweep", "a" * 40, "cpu", [("duckdb-metadata-cache", 64, 24.0), ("duckdb-metadata-cache", 8, 90.0), ("polars", 8, 95.0)])
+    _rewrite(sweep / "suite.json", lambda s: s.update(data_scale="100"))
     names = [f"duckdb-metadata-cache-{n}t.json" for n in (64, 8)]
     for name in names:
         _edit_report(sweep, name, lambda r: r.update(settings={"options": {"older_option": "7"}}))
