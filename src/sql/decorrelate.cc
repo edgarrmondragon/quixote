@@ -778,6 +778,7 @@ void SettleOnNames(PlannerState& st, ExprAst& condition, const std::vector<Relat
     (void)ResolveColumn({}, e.qualifier, e.text, e.pos);  // fails
   };
   const auto settle = [&](auto& self, ExprAst& e) -> void {
+    detail::CheckStack(e.nesting);
     if (e.kind == ExprKind::Column && e.physical.empty()) return settle_name(e);
     for (auto& a : e.args) self(self, a);
     if (!e.subquery) return;
