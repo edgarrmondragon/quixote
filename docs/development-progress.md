@@ -1005,6 +1005,10 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
   `AND` and `OR`, `concat` arguments, rows of `VALUES` and grouping sets are built
   as balanced trees. On two threads, 3,000 rows of `VALUES` with a function call
   went from 2.6 s to 0.16 s, and a `CUBE` of ten columns from 0.74 s to 0.10 s.
+  On Windows an error near the end of the stack still crashed in 10 of 100 blocks of
+  100 random statements, because the destructors it runs execute on top of the
+  function that threw. Syntax trees are now destroyed in a loop. After that, 30,000
+  statements left at least 28 KB of a 512 KiB stack.
   Limitation: a stack that the system does not know, such as a fiber's, is not
   checked.
 - Text casts to `DECIMAL` and `BOOLEAN` in a column, and every number and

@@ -27,7 +27,9 @@ inline constexpr size_t kFrameScale = 4;
 #else
 inline constexpr size_t kFrameScale = 1;
 #endif
-// What the functions below a check may use. The largest frame in the engine is 12 KB.
+// What the functions below a check may use. The largest frame in the engine is 12 KB. On Windows
+// an error is also handled here, with every destructor it runs, on top of the function that threw.
+// That took 36 KB in 30,000 random statements.
 inline constexpr size_t kStackReserve = kFrameScale * 64 * 1024;
 // The most that walking, copying or destroying a syntax tree takes for each level.
 inline constexpr size_t kStackPerLevel = kFrameScale * 640;
