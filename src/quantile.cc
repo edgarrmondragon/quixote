@@ -98,12 +98,14 @@ namespace {
 // The value of a continuous quantile, as a lane of its type.
 Int128 Interpolate(const BoundExpr& quantile, const QuantilePosition& position, Int128 lower, Int128 upper) {
   const auto input = quantile.fields.front()->type, output = quantile.type;
-  const double share = static_cast<double>(position.part) / static_cast<double>(position.whole);
   if (output.is_floating()) {
+    // One minus a rounded share could lose a small weight, which matters next to a large value.
+    const auto share = [&](Int128 part) { return static_cast<double>(part) / static_cast<double>(position.whole); };
     const auto number = [&](Int128 lane) {
       return input.is_floating() ? FloatValue(lane, input) : static_cast<double>(lane);
     };
-    const double value = !position.part ? number(lower) : number(lower) * (1 - share) + number(upper) * share;
+    const double value = !position.part ? number(lower)
+        : number(lower) * share(position.whole - position.part) + number(upper) * share(position.part);
     return output == Type::Float32 ? Int128(std::bit_cast<int32_t>(static_cast<float>(value)))
                                    : Int128(std::bit_cast<int64_t>(value));
   }

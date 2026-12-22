@@ -1,0 +1,143 @@
+"""arg_max, first and the statistics of pairs through SQL and Python, compared with DuckDB and written results."""
+from datetime import date
+from decimal import Decimal
+import math
+
+import duckdb
+import pyarrow as pa
+import pytest
+
+import quixote as qe
+from runtime_factory import make_runtime
+
+NAN, INF = float("nan"), float("inf")
+
+# Group 3 has no row with both values, group 4 has one, and the null group has two.
+ROWS = pa.table({
+    "id": pa.array(range(14), pa.int64()),
+    "g": pa.array([1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, None, None, 2], pa.int32()),
+    "v": pa.array([4, None, 9, 1, 7, 3, 5, 8, 2, None, 6, 10, 12, 11], pa.int32()),
+    "x": pa.array([0.5, 1.0, NAN, None, -2.0, 1.5, INF, 2.0, None, 4.0, 3.0, -1.0, 0.25, -INF]),
+    "y": pa.array([1.0, 2.0, 0.5, 3.0, 2.5, 1.0, 4.0, 9.0, 1.0, None, 2.0, 5.0, 7.0, 1.0]),
+    "z": pa.array([1.0, 2.0, 0.5, None, 2.5, 3.0, 3.0, 3.0, None, 4.0, 5.0, 1.0, 2.0, 3.0], pa.float32()),
+    "s": ["b", "a", None, "é", "", "p", "q", None, "r", "s", "one", "m", "n", "o"],
+    "m": pa.array([Decimal(n) / 100 if n is not None else None
+                   for n in [150, 20, 7, None, -5, 1, 2, 3, None, 9, 4, 5, 6, 8]], pa.decimal128(25, 2)),
+    "d": pa.array([date(2024, 1, 1 + (n * 5) % 17) for n in range(14)]),
+    "b": [True, False, None, True, False, True, None, False, None, None, True, False, True, None],
+    "n": pa.array([[1, 2], [], None, [None], [3], [4], [5, 6], None, None, None, [7], [8], [9], []], pa.list_(pa.int64())),
+})
+
+
+def canonical(rows):
+    def cell(value):
+        if isinstance(value, float):
+            return "nan" if math.isnan(value) else float(f"{value:.11g}") + 0.0
+        return value
+    return [tuple(cell(v) for v in row) for row in rows]
+
+
+@pytest.fixture(scope="module", params=[1, 4])
+def engines(request):
+    with duckdb.connect(config={"threads": 1}) as duck, make_runtime(cpu_threads=request.param) as runtime, \
+            qe.Session(runtime) as session:
+        duck.register("t", ROWS)
+        session.register("t", ROWS)
+        yield session, duck
+
+
+def check(engines, query):
+    session, duck = engines
+    actual = pa.table(session.sql(query).collect())
+    assert canonical(zip(*actual.to_pydict().values())) == canonical(duck.execute(query).fetchall()), query
+    return actual
+
+
+@pytest.mark.parametrize("column", ["id", "v", "x", "z", "s", "m", "d", "b", "n"])
+def test_arg_extremes_and_first_of_every_type_match_duckdb(engines, column):
+    result = check(engines, f"""SELECT g, arg_max({column}, id) AS a, arg_min({column}, id) AS b, max_by({column}, v) AS c,
+        min_by({column}, s) AS d, first({column} ORDER BY id) AS e, first({column} ORDER BY v DESC NULLS LAST) AS f,
+        last({column} ORDER BY id) AS h, last({column} ORDER BY v NULLS FIRST) AS i,
+        any_value({column} ORDER BY id DESC) AS j FROM t GROUP BY g ORDER BY g""")
+    assert {result.schema.field(name).type for name in "abcdefhij"} == {ROWS.schema.field(column).type}
+
+
+@pytest.mark.parametrize("by", ["v", "x", "z", "s", "m", "d", "id % 7", "-id"])
+def test_arg_extremes_by_every_type_match_duckdb(engines, by):
+    # `id` breaks the ties that DuckDB resolves by row order.
+    check(engines, f"SELECT g, arg_max(id, {by}) AS a, arg_min(id, {by}) AS b FROM t "
+                   "WHERE id <> 6 AND id <> 7 GROUP BY g ORDER BY g")
+
+
+def test_pair_statistics_match_duckdb(engines):
+    pairs = [("y", "v"), ("v", "y"), ("z", "y"), ("m", "v"), ("v", "z"), ("x", "y"), ("v", "2"), ("id", "id")]
+    calls = ", ".join(f"{fn}({a}, {b}) AS {fn[-3:]}{i}" for i, (a, b) in enumerate(pairs)
+                      for fn in ("corr", "covar_pop", "covar_samp", "regr_slope"))
+    check(engines, f"SELECT g, {calls} FROM t GROUP BY g ORDER BY g")
+    check(engines, f"SELECT {calls} FROM t")
+    check(engines, f"SELECT {calls} FROM t WHERE false")
+
+
+def test_filters_and_neighbors_match_duckdb(engines):
+    for query in [
+        "SELECT g, arg_max(s, v) FILTER (WHERE v < 9) AS a, corr(y, v) FILTER (WHERE id <> 2) AS b, first(s ORDER BY id) "
+        "FILTER (WHERE id > 1) AS c, count(*) AS n, arg_max(DISTINCT s, v) AS d, median(v) AS m, count(DISTINCT s) AS u, "
+        "string_agg(s, ',' ORDER BY id) AS l FROM t GROUP BY g ORDER BY g",
+        "SELECT g FROM t GROUP BY g HAVING arg_max(v, id) > 5 ORDER BY arg_max(v, id)",
+        "SELECT g, b, arg_max(id, v) AS a FROM t GROUP BY ROLLUP (g, b) ORDER BY g, b, a",
+        "SELECT id, (SELECT arg_max(o.s, o.v) FROM t o WHERE o.g = t.g) AS a FROM t ORDER BY id",
+        "SELECT arg_max(s, v) AS a, arg_min(s, v) AS b, arg_max(NULL, v) IS NULL AS c, arg_max(s, NULL) AS d FROM t",
+    ]:
+        check(engines, query)
+
+
+def test_an_order_decides_between_tied_rows(engines):
+    check(engines, "SELECT g, arg_max(s, id % 2 ORDER BY id) AS a, arg_max(s, id % 2 ORDER BY id DESC) AS b, "
+                   "arg_min(id, y ORDER BY v DESC NULLS LAST, id) FILTER (WHERE id > 1) AS c, "
+                   "arg_max(id, 0 ORDER BY x, id) AS d FROM t GROUP BY g ORDER BY g")
+
+
+def test_first_without_an_order_keeps_nulls(engines):
+    result = pa.table(engines[0].sql("SELECT g, first(CAST(NULL AS INTEGER)) AS a, first(g) AS b FROM t GROUP BY g ORDER BY g").collect())
+    assert result.to_pydict() == {"g": [1, 2, 3, 4, None], "a": [None] * 5, "b": [1, 2, 3, 4, None]}
+
+
+@pytest.mark.parametrize("call, error", [
+    ("arg_max(v)", ValueError), ("arg_max(v, id, 2)", NotImplementedError), ("arg_max(v, n)", TypeError),
+    ("corr(v, s)", TypeError), ("corr(v)", ValueError), ("corr(DISTINCT v, id)", NotImplementedError),
+    ("last(v)", NotImplementedError), ("arg_max(v, id, 2 ORDER BY id)", NotImplementedError),
+    ("arg_max(v ORDER BY id)", ValueError), ("arg_max(v, id ORDER BY n)", TypeError), ("first(v, id)", ValueError), ("arg_max(max(v), id)", ValueError),
+    ("arg_max(v, id) OVER ()", NotImplementedError), ("corr(v, id) OVER (ORDER BY id)", NotImplementedError),
+])
+def test_invalid_pair_aggregates_are_rejected(engines, call, error):
+    with pytest.raises(error):
+        engines[0].sql(f"SELECT {call} FROM t")
+
+
+def test_python_pair_aggregates():
+    batch = pa.record_batch({"k": [1, 2, 1, 1], "v": [3, 1, None, 4], "w": [10.0, 5.0, 99.0, 12.0], "s": ["c", "z", "a", "b"]})
+    v, s = qe.col("v"), qe.col("s")
+    with make_runtime() as runtime, qe.Session(runtime) as session:
+        result = pa.table(session.from_arrow(batch).group_by("k").agg(
+            s.arg_max("w"), s.arg_min(qe.col("w")), v.arg_max("w").alias("v"), v.first(order_by=qe.SortKey("w", descending=True)),
+            v.regr_slope("w").alias("slope"), v.covar_samp("w").alias("cov")).sort("k").collect())
+    assert result.to_pydict() == {"k": [1, 2], "arg_max(s)": ["a", "z"], "arg_min(s)": ["c", "z"], "v": [4, 1],
+                                  "first(v)": [None, 1], "slope": [0.5, pytest.approx(NAN, nan_ok=True)], "cov": [1.0, None]}
+
+
+def test_pair_aggregates_combine_partial_groups(tmp_path):
+    rows = 40000
+    t = pa.table({"g": [i % 9000 for i in range(rows)], "k": [(i * 7919) % 40009 for i in range(rows)],
+                  "s": [f"value {i}" for i in range(rows)]})
+    query = "SELECT g, arg_max(s, k) AS a, first(s ORDER BY k) AS b, covar_pop(k, g + k % 7) AS c, " \
+            "corr(k, k % 11) AS r FROM t GROUP BY g ORDER BY g"
+    with duckdb.connect(config={"threads": 1}) as duck, make_runtime(cpu_threads=4, spill_directory=str(tmp_path)) as runtime, \
+            qe.Session(runtime) as session:
+        duck.register("t", t)
+        session.register("t", t)
+        expected = canonical(duck.sql(query).fetchall())
+        for limit in ("128 MiB", "3 MiB"):
+            with session.sql(query).stream(memory_limit=limit) as stream:
+                actual = pa.Table.from_batches([pa.record_batch(batch) for batch in stream])
+            assert canonical(zip(*actual.to_pydict().values())) == expected
+        assert runtime.stats()["total_spilled_bytes"] > 0
