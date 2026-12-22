@@ -1439,6 +1439,7 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
     const bool text = IsStringAggName(fn);
     if (fn == "last" && ast.order_flags.empty())
       Fail(ast.pos, "last() requires an ORDER BY, because rows have no order of their own", ErrorCode::NotImplemented);
+    if (first && ast.flag) Fail(ast.pos, fn + "(DISTINCT ...) is not supported", ErrorCode::NotImplemented);
     if (arguments < 1 || arguments > (text ? 2 : 1))
       Fail(ast.pos, fn + (text ? " requires 1 or 2 arguments" : " requires 1 argument"));
     auto v = bind_arg(ast.args[0]);
@@ -1447,10 +1448,10 @@ BoundVal BindAggregateCall(PlannerState& st, const ExprAst& ast, const std::vect
     std::string separator = ",";
     if (arguments == 2) separator = BindSeparator(st, ast.args[1], fn);
     auto order = bind_order();
-    if (fn == "any_value") filter_cond = filter_cond ? filter_cond->And(v.expr.IsNotNull()) : v.expr.IsNotNull();
     const auto op = first ? detail::Op::FirstKept : text ? detail::Op::StringAgg : detail::Op::ListAgg;
     raw_agg = detail::ExprAccess::OrderedAggregate(op, std::move(v.expr), std::move(order),
-                                                   first ? fn : std::move(separator), ast.flag && !first, filter_cond);
+                                                   first ? fn : std::move(separator),
+                                                   first ? fn == "any_value" : ast.flag, filter_cond);
     Schema sc;
     sc.fields.reserve(cols.size());
     for (const auto& c : cols) sc.fields.push_back({c.physical, c.type, c.nullable, {}});

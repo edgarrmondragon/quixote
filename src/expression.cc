@@ -139,9 +139,9 @@ Expr detail::ExprAccess::PairAggregate(Op op, Expr y, Expr x, std::optional<Expr
   return Make(std::move(node));
 }
 Expr detail::ExprAccess::OrderedAggregate(Op op, Expr value, std::vector<OrderKey> order, std::string separator,
-                                          bool distinct, std::optional<Expr> condition) {
+                                          int64_t option, std::optional<Expr> condition) {
   if (order.size() > 32) throw EngineError(ErrorCode::Invalid, "an aggregate takes at most 32 ordering keys");
-  ExprNode node{op, std::move(separator), distinct, Type::Int64, value.node_};
+  ExprNode node{op, std::move(separator), option, Type::Int64, value.node_};
   if (condition) node.otherwise = condition->node_;
   for (size_t k = 0; k < order.size(); ++k) {
     node.decimal |= Int128((order[k].descending ? 1 : 0) + (order[k].nulls_first ? 2 : 0)) << (2 * k);
@@ -169,11 +169,9 @@ Expr Expr::ArgMin(Expr by) const { return detail::ExprAccess::ArgExtreme(*this, 
 Expr Expr::ArgMax(Expr by) const { return detail::ExprAccess::ArgExtreme(*this, std::move(by), true); }
 Expr detail::ExprAccess::ArgExtreme(Expr value, Expr by, bool max, std::optional<Expr> condition,
                                     std::vector<OrderKey> ties) {
-  auto present = value.IsNotNull().And(by.IsNotNull());
-  if (condition) present = std::move(present).And(std::move(*condition));
   ties.insert(ties.begin(), {std::move(by), max});
-  return OrderedAggregate(Op::FirstKept, std::move(value), std::move(ties), max ? "arg_max" : "arg_min", false,
-                          std::move(present));
+  return OrderedAggregate(Op::FirstKept, std::move(value), std::move(ties), max ? "arg_max" : "arg_min", 2,
+                          std::move(condition));
 }
 Expr Expr::Corr(Expr x) const { return detail::ExprAccess::PairAggregate(detail::Op::Corr, *this, std::move(x)); }
 Expr Expr::CovarPop(Expr x) const { return detail::ExprAccess::PairAggregate(detail::Op::CovarPop, *this, std::move(x)); }
@@ -707,7 +705,7 @@ Binding Bind(const ExprNode& node, const BoundPlan& input, bool reduction,
       if (OrdersCollected(node.op)) {
         if (node.op == Op::StringAgg && !child.field.type.has_byte_offsets())
           throw EngineError(ErrorCode::Type, "string_agg requires string or binary input");
-        if (node.value && child.field.type.is_nested())
+        if (node.op != Op::FirstKept && node.value && child.field.type.is_nested())
           throw EngineError(ErrorCode::Type, "nested distinct values are unsupported");
         result->type = binding.field.type =
             node.op == Op::ListAgg ? Type::List(child.field.type) : child.field.type;
@@ -1992,9 +1990,10 @@ Expr CollectedOperand(const ExprNode& node, const BoundPlan& input) {
     const auto x = guard(ExprAccess::Make(*node.right));
     return StructPack({{"condition", condition.And(value.IsNotNull()).And(x.IsNotNull())}, {"y", value}, {"x", x}});
   }
-  if (node.op == Op::StringAgg) condition = condition.And(value.IsNotNull());
   std::vector<std::pair<std::string, Expr>> fields{{"condition", condition}, {"value", value}};
   for (const auto& [name, key] : node.fields) fields.emplace_back("key" + std::to_string(fields.size()), guard(key));
+  const auto required = node.op == Op::StringAgg ? 1 : node.op == Op::FirstKept ? node.value : 0;
+  for (int64_t f = 1; f <= required; ++f) fields[0].second = fields[0].second.And(fields[f].second.IsNotNull());
   return StructPack(std::move(fields));
 }
 

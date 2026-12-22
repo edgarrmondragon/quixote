@@ -64,9 +64,8 @@ def test_arg_extremes_and_first_of_every_type_match_duckdb(engines, column):
 
 @pytest.mark.parametrize("by", ["v", "x", "z", "s", "m", "d", "id % 7", "-id"])
 def test_arg_extremes_by_every_type_match_duckdb(engines, by):
-    # `id` breaks the ties that DuckDB resolves by row order.
-    check(engines, f"SELECT g, arg_max(id, {by}) AS a, arg_min(id, {by}) AS b FROM t "
-                   "WHERE id <> 6 AND id <> 7 GROUP BY g ORDER BY g")
+    check(engines, f"SELECT g, arg_max(id, {by} ORDER BY id) AS a, arg_min(id, {by} ORDER BY id) AS b "
+                   "FROM t GROUP BY g ORDER BY g")
 
 
 def test_pair_statistics_match_duckdb(engines):
@@ -76,6 +75,32 @@ def test_pair_statistics_match_duckdb(engines):
     check(engines, f"SELECT g, {calls} FROM t GROUP BY g ORDER BY g")
     check(engines, f"SELECT {calls} FROM t")
     check(engines, f"SELECT {calls} FROM t WHERE false")
+
+
+def test_pair_statistics_of_large_and_undefined_numbers(engines):
+    session, duck = engines
+    query = "SELECT covar_pop(y, x) AS a, covar_samp(y, x) AS b, corr(y, x) AS c, regr_slope(y, x) AS d FROM p"
+    def run(engine, rows):
+        engine.register("p", pa.table({"y": [float(y) for y, _ in rows], "x": [float(x) for _, x in rows]}))
+        return engine.execute(query).fetchall() if engine is duck else [
+            tuple(pa.table(engine.sql(query).collect()).to_pylist()[0].values())]
+    # Squares of these overflow, but not those of their differences.
+    for rows in ([(1e160, 1e160), (1e160 + 1e145, 1e160 + 1e145)], [(1e160, 1), (1e160 + 1e145, 2)], [(1e200, 1)]):
+        assert canonical(run(session, rows)) == canonical(run(duck, rows)), rows
+    # The order of the rows makes no difference.
+    for rows in ([(1, 2), (INF, 1), (3, 4)], [(INF, 1), (1, 2), (3, 4)], [(1, 2), (2, -INF)], [(1, NAN), (2, 3)]):
+        assert canonical(run(session, rows)) == [("nan",) * 4], rows
+    assert canonical(run(session, [(INF, 1)])) == [("nan", None, "nan", "nan")]
+
+
+def test_a_filter_guards_the_arguments(engines):
+    for query in [
+        "SELECT arg_max(CAST(s AS INTEGER), id) FILTER (WHERE s <> 'bad') AS a FROM {t}",
+        "SELECT arg_min(id, CAST(s AS INTEGER)) FILTER (WHERE s <> 'bad') AS a FROM {t}",
+        "SELECT any_value(CAST(s AS INTEGER) ORDER BY id) FILTER (WHERE s <> 'bad') AS a FROM {t}",
+    ]:
+        result = engines[0].sql(query.format(t="(VALUES (1, 'bad'), (2, '42'), (3, NULL)) t(id, s)")).collect()
+        assert pa.table(result)["a"].to_pylist() == [2 if "arg_min" in query else 42]
 
 
 def test_filters_and_neighbors_match_duckdb(engines):
@@ -105,7 +130,8 @@ def test_first_without_an_order_keeps_nulls(engines):
 @pytest.mark.parametrize("call, error", [
     ("arg_max(v)", ValueError), ("arg_max(v, id, 2)", NotImplementedError), ("arg_max(v, n)", TypeError),
     ("corr(v, s)", TypeError), ("corr(v)", ValueError), ("corr(DISTINCT v, id)", NotImplementedError),
-    ("last(v)", NotImplementedError), ("arg_max(v, id, 2 ORDER BY id)", NotImplementedError),
+    ("last(v)", NotImplementedError), ("last(DISTINCT v ORDER BY id)", NotImplementedError),
+    ("any_value(DISTINCT v ORDER BY id)", NotImplementedError), ("arg_max(v, id, 2 ORDER BY id)", NotImplementedError),
     ("arg_max(v ORDER BY id)", ValueError), ("arg_max(v, id ORDER BY n)", TypeError), ("first(v, id)", ValueError), ("arg_max(max(v), id)", ValueError),
     ("arg_max(v, id) OVER ()", NotImplementedError), ("corr(v, id) OVER (ORDER BY id)", NotImplementedError),
 ])

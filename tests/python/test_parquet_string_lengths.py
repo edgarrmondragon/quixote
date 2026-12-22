@@ -111,7 +111,7 @@ def test_lengths_beside_the_strings_themselves(strings, workers):
         assert got["m"] == [statistics.median(map(_size, g)) for g in groups]
         pairs = [[(_size(v), i) for i, v in enumerate(values) if v and "x" in v and i % 3 == k] for k in range(3)]
         assert got["c"] == [pytest.approx(statistics.covariance(*zip(*p)) * (len(p) - 1) / len(p)) for p in pairs]
-        # Without the text beside them, the scan can answer them all from the lengths.
+        # Only lengths are read here, by aggregates that take one operand and by those that take two.
         got = run("SELECT median(octet_length(s)) AS m, max(octet_length(s)) AS a, "
                   "arg_max(octet_length(s), i) AS l, corr(octet_length(s), octet_length(s)) AS c FROM t WHERE s <> ''")
         assert got == {"m": [statistics.median(map(_size, kept))], "a": [max(map(_size, kept))], "l": [_size(kept[-1])],

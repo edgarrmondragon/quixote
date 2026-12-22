@@ -376,8 +376,9 @@ specification under `QUALIFY`.
   `any_value(x ORDER BY y)` skips nulls. `first(x)` alone takes any row, and
   `last` requires an `ORDER BY`.
 - `corr(y, x)`, `covar_pop`, `covar_samp` and `regr_slope` use the rows where both
-  numbers are present. They return `NaN` where they divide by zero, as in DuckDB;
-  PostgreSQL returns null.
+  numbers are present. An infinity or a `NaN` among them gives `NaN`. `corr` of a
+  number that never changes is `NaN`, and so is `regr_slope` where `x` never
+  does, as in DuckDB; PostgreSQL returns null.
 - `ORDER BY` inside other aggregates has no effect where the order cannot matter.
   It is an error in a floating-point `sum` or `avg`, in the variance functions and
   in those of two numbers such as `corr`, where it can change the result.
@@ -393,9 +394,9 @@ specification under `QUALIFY`.
   Grouping sets expand up to 1,024 sets, read their input once per set, and are
   not supported inside correlated subqueries.
 
-Not supported yet: `arg_max(x, y, n)`, the aggregates from `median` to
-`regr_slope` with `OVER`, `GROUPING(...)` inside `IN (SELECT ...)`, and
-subqueries in grouping-set keys.
+Not supported yet: `arg_max(x, y, n)`; `median`, quantiles, `string_agg`,
+`list`, `arg_max`, `arg_min` and the statistics of two numbers with `OVER`;
+`GROUPING(...)` inside `IN (SELECT ...)`; and subqueries in grouping-set keys.
 
 ### Subqueries
 

@@ -51,7 +51,7 @@ either is null. Where rows tie, the result can be that of any of them.
 
 `y.corr(x)`, `y.covar_pop(x)`, `y.covar_samp(x)` and `y.regr_slope(x)` return a
 Float64 over the rows where both numbers are present, or null if there are none.
-`covar_samp` of one row is null. `corr` is NaN if either number never changes, and
+`covar_samp` of one row is null. An infinity or NaN gives NaN. `corr` is NaN if either number never changes, and
 `regr_slope` is NaN if `x` never does. On several threads the last digits can
 differ between runs.
 

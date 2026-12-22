@@ -113,6 +113,11 @@ struct PairMoments {
   uint64_t count = 0;
   double mean_y = 0, mean_x = 0, yy = 0, xx = 0, yx = 0;
 
+  // An infinity or a NaN leaves no defined totals, in whatever order rows arrive.
+  static PairMoments Of(double y, double x) {
+    const double dy = y - y, dx = x - x;
+    return {.count = 1, .mean_y = y, .mean_x = x, .yy = dy, .xx = dx, .yx = dy * dx};
+  }
   void Merge(const PairMoments& other) {
     const double total = static_cast<double>(count + other.count);
     const double share = static_cast<double>(other.count) / total, weight = static_cast<double>(count) * share;
@@ -271,8 +276,10 @@ void AddToStored(const BoundExpr& aggregate, const Vector& values, uint64_t row,
   if (aggregate.op == Op::CoMoments) {
     const auto fields = type.fields();
     const auto number = [&](size_t f) { return NumberAt(fields[f].type, values.packed_fields[f], row); };
-    auto moments = state.empty() ? PairMoments{} : LoadMoments(state);
-    moments.Merge({.count = 1, .mean_y = number(1), .mean_x = number(2)});
+    const auto pair = PairMoments::Of(number(1), number(2));
+    if (state.empty()) return StoreMoments(pair, state);
+    auto moments = LoadMoments(state);
+    moments.Merge(pair);
     return StoreMoments(moments, state);
   }
   if (!state.empty()) {

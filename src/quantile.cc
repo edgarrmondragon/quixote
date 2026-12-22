@@ -104,8 +104,13 @@ Int128 Interpolate(const BoundExpr& quantile, const QuantilePosition& position, 
     const auto number = [&](Int128 lane) {
       return input.is_floating() ? FloatValue(lane, input) : static_cast<double>(lane);
     };
-    const double value = !position.part ? number(lower)
-        : number(lower) * share(position.whole - position.part) + number(upper) * share(position.part);
+    double value = number(lower);
+    if (position.part) {
+      const auto [least, most] = std::minmax({value, number(upper)});
+      value = value * share(position.whole - position.part) + number(upper) * share(position.part);
+      // The rounded shares can add up to a little more than one.
+      if (std::isfinite(least) && std::isfinite(most)) value = std::clamp(value, least, most);
+    }
     return output == Type::Float32 ? Int128(std::bit_cast<int32_t>(static_cast<float>(value)))
                                    : Int128(std::bit_cast<int64_t>(value));
   }

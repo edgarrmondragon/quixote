@@ -262,9 +262,10 @@ struct ExprAccess {
   // An aggregate that stores bytes. `order` is that of the keys KeepFirst compares.
   static Expr Store(Op op, Expr operand, Int128 order);
   struct OrderKey { Expr value; bool descending = false, nulls_first = false; };
-  // string_agg, list or the first `value` over the rows where `condition`, if any, is true.
+  // string_agg, list or the first `value` over the rows where `condition`, if any, is true. `option` is
+  // whether to take each value once, or for FirstKept how many of the value and keys must not be null.
   static Expr OrderedAggregate(Op op, Expr value, std::vector<OrderKey> order, std::string separator = {},
-                               bool distinct = false, std::optional<Expr> condition = {});
+                               int64_t option = 0, std::optional<Expr> condition = {});
   // The value at the least or greatest `by`, over rows where both are present. `ties` orders equal ones.
   static Expr ArgExtreme(Expr value, Expr by, bool max, std::optional<Expr> condition = {},
                          std::vector<OrderKey> ties = {});
