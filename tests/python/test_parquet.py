@@ -1238,6 +1238,31 @@ def test_duckdb_boolean_pages(tmp_path, codec):
         assert pa.table(session.scan_parquet(path).collect()).column(0).to_pylist() == flags
 
 
+@pytest.mark.parametrize("sql_type,values", [
+    ("INTEGER", [-2**31, 2**31 - 1, -2**31, 0, None, 2**31 - 1, -5]),
+    ("UINTEGER", [2**31, 0, 2**32 - 1, None, 1, 2**32 - 1, 7]),
+    ("BIGINT", [-2**63, 2**63 - 1, None, -2**63, 1, 2**63 - 1, -9]),
+])
+def test_duckdb_delta_pages_with_wide_differences(tmp_path, sql_type, values):
+    # DuckDB 2.0 packs these 32-bit columns with 33-bit deltas, which PyArrow
+    # refuses. Expected values are the literals, not another reader's output.
+    import duckdb
+
+    path = tmp_path / "duckdb.parquet"
+    rows = [v if v is None else v ^ (i % 5) for i in range(700) for v in values]
+    with duckdb.connect(config={"threads": 1}) as db:
+        db.from_arrow(pa.table({"v": pa.array(rows, pa.int64() if sql_type != "UINTEGER" else pa.uint32())})
+                      ).to_view("source")
+        db.execute(f"COPY (SELECT v::{sql_type} AS v FROM source) TO '{path}' "
+                   "(FORMAT PARQUET, PARQUET_VERSION V2, DICTIONARY_SIZE_LIMIT 1)")
+    assert pq.read_metadata(path).row_group(0).column(0).encodings == ("DELTA_BINARY_PACKED",)
+    with make_runtime() as runtime, qe.Session(runtime) as session:
+        scan = session.scan_parquet(path)
+        assert pa.table(scan.collect()).column(0).to_pylist() == rows
+        assert pa.table(scan.filter(qe.col("v") > 100).collect()).column(0).to_pylist() == [
+            v for v in rows if v is not None and v > 100]
+
+
 @pytest.mark.parametrize("encoding", ["PLAIN", "RLE"])
 def test_boolean_stream_across_batches(tmp_path, encoding):
     path = tmp_path / "long-page.parquet"
