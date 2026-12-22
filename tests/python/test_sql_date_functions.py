@@ -1,5 +1,6 @@
 """SQL date functions and compound intervals compared with DuckDB."""
 import datetime as dt
+import itertools
 
 import pyarrow as pa
 import pytest
@@ -79,15 +80,53 @@ def test_sql_strftime_forms(session, duck):
     same(session, duck, "strftime(TIMESTAMPTZ '2024-01-01 01:02:03+02', '%c %z %Z')", "(VALUES (1)) v(i)")
 
 
-def test_sql_strftime_takes_either_order(session, duck):
-    for call in ("strftime('%Y' || '-%m', d)", "strftime(d, '%Y' || '-%m')", "strftime(upper('%y'), ts)",
-                 "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')",
-                 # A format that is computed, beside a NULL with or without a type.
-                 "strftime(upper('%y'), NULL)", "strftime(NULL, upper('%y'))", "strftime(upper('%y'), CAST(NULL AS DATE))",
-                 "strftime(CAST(NULL AS TIMESTAMP), upper('%y'))", "strftime(CAST(NULL AS VARCHAR), NULL)",
-                 "strftime(upper('%y'), CASE WHEN d IS NULL THEN NULL END)", "strftime(CASE WHEN d IS NULL THEN NULL END, upper('%y'))",
-                 "strftime(lower('X'), d)", "strftime(d, lower('X'))"):
+DATES = {
+    "column": "d", "date": "DATE '2024-01-31'", "timestamp": "TIMESTAMP '2024-01-31 05:00:00'", "quoted": "'2024-01-31'",
+    "computed": "'2024' || '-01-31'", "NULL": "NULL", "typed NULL": "CAST(NULL AS DATE)",
+    "NULL of a CASE": "CASE WHEN d IS NULL THEN NULL END",
+}
+FORMATS = {"literal": "'%Y'", "computed": "upper('%y')", "NULL": "NULL", "typed NULL": "CAST(NULL AS VARCHAR)"}
+DATE_PARAMETERS = {"date": dt.date(2024, 1, 31), "timestamp": dt.datetime(2024, 1, 31, 5), "text": "2024-01-31", "NULL": None}
+FORMAT_PARAMETERS = {"text": "%Y", "NULL": None}
+
+
+def test_sql_strftime_takes_every_date_and_format_in_either_order(session, duck):
+    """Literals, computed constants, typed values, NULLs and parameters. DuckDB refuses some for being ambiguous."""
+    pytest.importorskip("adbc_driver_manager.dbapi")
+    import duckdb
+    import quixote.adbc
+
+    dates = [(sql, "NULL" in name, ()) for name, sql in DATES.items()]
+    dates += [("?", value is None, (value,)) for value in DATE_PARAMETERS.values()]
+    formats = [(sql, "NULL" in name, ()) for name, sql in FORMATS.items()]
+    formats += [("?", value is None, (value,)) for value in FORMAT_PARAMETERS.values()]
+    accepted = 0
+    with quixote.adbc.connect() as conn, conn.cursor() as cur:
+        cur.adbc_ingest("one", pa.table({"d": pa.array([dt.date(2024, 1, 31)])}), mode="create")
+        for (date, no_date, x), (spec, no_spec, y) in itertools.product(dates, formats):
+            want = None if no_date or no_spec else "2024"
+            for sql, values in ((f"strftime({date}, {spec})", x + y), (f"strftime({spec}, {date})", y + x)):
+                cur.execute(f"SELECT {sql} FROM one", values)
+                assert cur.fetchone() == (want,), (sql, values)
+                try:
+                    row = duck.execute(f"SELECT {sql} FROM (SELECT DATE '2024-01-31' AS d)", values).fetchone()
+                except duckdb.Error:
+                    continue
+                accepted += 1
+                assert row == (want,), (sql, values)
+    assert accepted > 70
+
+
+def test_sql_strftime_without_a_percent_sign_or_without_a_date(session, duck):
+    for call in ("strftime('%Y' || '-%m', d)", "strftime(d, '%Y' || '-%m')", "strftime(lower('X'), d)", "strftime(d, lower('X'))",
+                 "strftime('Year', d)", "strftime(d, 'Year')"):
         same(session, duck, call)
+    for call in ("strftime('%d', '%Y')", "strftime(upper('%d'), '%Y')", "strftime(s, '%Y')", "strftime('%Y', s)",
+                 "strftime('no date', '%Y')", "strftime('%Y', 5)"):
+        with pytest.raises((ValueError, TypeError)):
+            rows(session, f"SELECT {call} FROM t")
+    with pytest.raises(ValueError, match="division by zero"):
+        rows(session, "SELECT strftime(DATE '2024-01-31', CASE WHEN 1 % 0 = 1 THEN NULL END)")
 
 
 @pytest.mark.parametrize("text, spec", [
@@ -249,6 +288,13 @@ def test_sql_dates_at_the_ends_of_their_type(session):
     session.register("ends", pa.table({"d": pa.array(days, pa.date32())}))
     got = pa.table(session.sql("SELECT last_day(d) AS last FROM ends").collect())["last"].cast(pa.int32()).to_pylist()
     assert got == [lowest + 7, lowest + 7, highest - 11, highest - 41]
+    # Buckets of less than a day, for dates outside of what a TIMESTAMP can hold.
+    session.register("ends", pa.table({"d": pa.array(days[1:], pa.date32())}))
+    day, monday = 86_400_000, 10959  # in milliseconds; 3 January 2000
+    for width, size in (("15 minutes", 900_000), ("1 hour 500 milliseconds", 3_600_500), ("36 hours", 129_600_000)):
+        got = pa.table(session.sql(f"SELECT time_bucket(INTERVAL '{width}', d) AS b FROM ends").collect())["b"]
+        assert got.type == pa.date32()
+        assert got.cast(pa.int32()).to_pylist() == [(d * day - (d - monday) * day % size) // day for d in days[1:]], width
     session.register("ends", pa.table({"d": pa.array([highest - 10], pa.date32())}))  # 1 July
     with pytest.raises(ValueError, match="overflow"):
         rows(session, "SELECT last_day(d) FROM ends")
@@ -273,6 +319,41 @@ def test_sql_time_bucket_at_the_ends_of_the_type(session, duck):
     assert bucket(session, "5 days", -9223372022400000000) == [-9223372022400000000]
     with pytest.raises(ValueError, match="overflow"):
         bucket(session, "2 seconds", -(2**63) + 2)
+
+
+WIDTHS = {  # in microseconds
+    "7 microseconds": 7, "250 milliseconds": 250_000, "1 second": 10**6, "7 seconds": 7 * 10**6, "15 minutes": 900 * 10**6,
+    "1 hour": 3600 * 10**6, "7 hours": 25_200 * 10**6, "36 hours": 129_600 * 10**6, "1 day": 86_400 * 10**6,
+    "5 days": 432_000 * 10**6, "1 week": 604_800 * 10**6,
+}
+
+
+@pytest.mark.parametrize("kind", [pa.date32(), *map(pa.timestamp, ("s", "ms", "us", "ns"))], ids=str)
+def test_sql_time_bucket_of_every_type_and_unit(session, kind):
+    """Against exact integers, from the first value of the type to the last. A bucket that does not fit is an error."""
+    day, bits = 86_400 * 10**6, 32 if kind == pa.date32() else 64
+    scale, over = {"date32[day]": (day, 1), "timestamp[s]": (10**6, 1), "timestamp[ms]": (1000, 1),
+                   "timestamp[us]": (1, 1), "timestamp[ns]": (1, 1000)}[str(kind)]
+    lowest, highest = -(2 ** (bits - 1)), 2 ** (bits - 1) - 1
+    values = [lowest, lowest + 1, lowest // 2, -1, 0, 10_959, 19_753, highest // 2, highest - 1, highest]
+    for width, size in WIDTHS.items():
+        for value in values:
+            micros = value * scale // over
+            start = micros - (micros - 10_959 * day) % size
+            session.register("one", pa.table({"v": pa.array([value], kind)}))
+            query = f"SELECT time_bucket(INTERVAL '{width}', v) AS b FROM one"
+            finer = size % scale and kind != pa.date32()  # comes back in microseconds
+            want = start if finer else start * over // scale
+            fits = -(2**63) <= want < 2**63 if finer else lowest <= want <= highest
+            if kind == pa.date32() and size % 1000:
+                fits = -(2**63) <= micros < 2**63  # counts in microseconds, which end in the year 294247
+            if not fits:
+                with pytest.raises(ValueError, match="overflow|not fit|out of"):
+                    session.sql(query).collect()
+                continue
+            got = pa.table(session.sql(query).collect())["b"]
+            assert got.type == (pa.timestamp("us") if finer else kind), (width, value)
+            assert got.cast(pa.int32() if kind == pa.date32() else pa.int64()).to_pylist() == [want], (width, value)
 
 
 def test_sql_time_bucket_counts_in_the_unit_of_the_timestamp(session):

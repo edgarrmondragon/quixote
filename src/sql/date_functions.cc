@@ -108,23 +108,41 @@ class DateFunctionBinder {
     }
   }
 
+  // The text of a constant, or nullptr.
+  static const std::string* ConstantText(const BoundVal& v) {
+    const auto& node = detail::ExprAccess::Get(v.expr);
+    return !v.is_untyped_null && !v.has_param && v.type.is_text() && node.op == detail::Op::Literal ? &node.name : nullptr;
+  }
+
+  // SQLite puts the format first, and DuckDB takes either order. A typed date settles it. If there
+  // is none, a constant with a % is the format, and so is text that is not constant. A NULL, a
+  // parameter or a constant without a % can be either, and then the date comes first.
   BoundVal Strftime() {
     Arguments(2, "a date and a format");
-    // A NULL or a parameter gets its type once it is clear which argument is the format.
+    enum class Part { Date, Format, Either };
+    // A NULL or a parameter gets its type once it is clear which part it is.
     auto first = BindExpr(st_, ast_.args[0], cols_, group_env_, windows_);
     auto second = BindExpr(st_, ast_.args[1], cols_, group_env_, windows_);
-    const auto is_literal = [](const BoundVal& v) { return v.literal_ast && v.literal_ast->kind == ExprKind::String; };
-    // SQLite puts the format first, and DuckDB takes either order. Of all text, only a literal
-    // can be a date.
-    const bool first_is_text = !first.is_untyped_null && first.type.is_text() &&
-                               (!is_literal(first) || first.literal_ast->text.find('%') != std::string::npos);
-    const bool format_first = (!second.is_untyped_null && IsTemporal(second.type)) ||
-                              (first_is_text && !is_literal(second));
+    const auto part = [](const BoundVal& v) {
+      if (v.is_untyped_null) return Part::Either;
+      if (IsTemporal(v.type)) return Part::Date;
+      const auto* text = ConstantText(v);
+      return text ? text->find('%') == std::string::npos ? Part::Either : Part::Format
+                  : v.type.is_text() ? Part::Format : Part::Either;
+    };
+    const auto a = part(first), b = part(second);
+    const bool format_first = b == Part::Date ? a != Part::Date : a == Part::Format && b != Part::Format;
     const size_t date = format_first ? 1 : 0, format = 1 - date;
-    const auto v = Temporal(date, Typed(date, std::move(format_first ? second : first), Type::Date32));
-    const auto text = Format(format, Typed(format, std::move(format_first ? first : second), Type::Utf8));
+    auto v = Typed(date, std::move(format_first ? second : first), Type::Date32);
+    if (ConstantText(v)) v = CoerceTo(st_, std::move(v), Type::TimestampUs(), ast_.args[date].pos);
+    const auto value = Temporal(date, std::move(v));
+    auto& pattern = format_first ? first : second;
+    const bool null_format = pattern.is_untyped_null && !pattern.has_param;
+    pattern = Typed(format, std::move(pattern), Type::Utf8);
+    if (null_format) return Value(std::move(pattern.expr), Type::Utf8);  // with the conditions of a CASE
+    const auto text = Format(format, pattern);
     if (!text) return Value(LitNull(Type::Utf8), Type::Utf8);
-    return Checked(format, [&] { return Value(v.expr.Strftime(*text), Type::Utf8); });
+    return Checked(format, [&] { return Value(value.expr.Strftime(*text), Type::Utf8); });
   }
 
   BoundVal Strptime() {
@@ -204,9 +222,11 @@ class DateFunctionBinder {
 
     Type type = v.type.is_date() ? Type::Date32 : v.type;
     const Expr value = v.type.is_date() ? AsDate(std::move(v)) : std::move(v.expr);
+    // Midnight starts a bucket if the width divides a day.
+    if (type.is_date() && micros && kDay % micros == 0) return Value(value, type);
     // One of these units is what date_trunc computes, faster.
     for (const auto& [unit, size_months, size_micros] : kTruncated) {
-      if (months == size_months && micros == size_micros && !(type.is_date() && size_micros && size_micros < kDay))
+      if (months == size_months && micros == size_micros)
         return Value(value.DateTrunc(std::string(unit)), type);
     }
     if (months) {
@@ -222,15 +242,20 @@ class DateFunctionBinder {
     const auto monday = kJanuary2000 + std::chrono::days{2};
     if (type.is_date() && micros % kDay == 0)
       return Value(Lit(monday).DateAddDays(Floor(value.DateDiffDays(Lit(monday)), static_cast<int64_t>(micros / kDay))), type);
-    const Type stamp = type.is_date() ? Type::TimestampUs() : type;
+    // Seconds and milliseconds reach every date.
+    const Type stamp = !type.is_date()        ? type
+                       : micros % 1000        ? Type::TimestampUs()
+                       : micros % 1'000'000   ? Type::Timestamp(TimeUnit::Milli)
+                                              : Type::Timestamp(TimeUnit::Second);
+    const Expr point = type.is_date() ? value.Cast(stamp) : value;
     // Counting in the unit of the timestamp and going down from the value reaches every start that
     // the type can hold.
     const auto [unit, size] = stamp.unit() == TimeUnit::Second  ? std::pair{"second", int64_t{1'000'000}}
                               : stamp.unit() == TimeUnit::Milli ? std::pair{"millisecond", int64_t{1000}}
                                                                 : std::pair{"microsecond", int64_t{1}};
     const auto epoch = Lit(std::chrono::sys_days{}).Cast(stamp);
-    const auto ticks = value.DateDiff(unit, epoch);
-    const Expr whole = stamp.unit() == TimeUnit::Nano ? epoch.DateAddInterval(unit, ticks) : value;
+    const auto ticks = point.DateDiff(unit, epoch);
+    const Expr whole = stamp.unit() == TimeUnit::Nano ? epoch.DateAddInterval(unit, ticks) : point;
     const auto above = Above(ticks, static_cast<int64_t>(micros) / size, monday.time_since_epoch().count() * (kDay / size));
     auto start = whole.DateAddInterval(unit, above.Negate());
     return Value(type.is_date() ? SqlCast(std::move(start), stamp, type, ast_.pos) : std::move(start), type);
