@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import sys
 
 import datafusion
@@ -73,6 +74,8 @@ def main() -> None:
         records=records,
         settings={
             "options": options,
+            # The package contains a later version of the engine than its own number says.
+            "library": re.search(r"\d+(?:\.\d+)+", ctx.sql("SELECT version()").to_arrow_table()[0][0].as_py())[0],
             "tokio_worker_threads": os.environ.get("TOKIO_WORKER_THREADS"),
         },
     )

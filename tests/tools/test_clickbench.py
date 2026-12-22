@@ -258,6 +258,40 @@ def test_suite_resume_rejects_incompatible_provenance_and_unpinned_monitors_sibl
     assert suite.select_monitored_cpus("none", None) == [0, 1, 64, 65]
 
 
+def test_a_busy_machine_ends_the_run_and_is_not_a_failed_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+
+    from benchmarks.clickbench import harness
+
+    asked: list[bool] = []
+
+    class Machine:
+        busy = False
+
+        @contextmanager
+        def query(self, last: bool = False):
+            if self.busy:
+                raise RuntimeError("other processes keep the machine busy")
+            asked.append(last)
+            usage: dict = {}
+            yield usage
+            usage["wall_s"] = 1.0
+
+    machine = Machine()
+    monkeypatch.setattr(harness.Turns, "from_environment", classmethod(lambda _cls: machine))
+    monkeypatch.setattr(harness, "load_manifest", lambda _data_dir: {})
+
+    def execute(_qid: int) -> pa.Table:
+        raise ValueError("no such column")
+
+    records = harness.time_queries(tmp_path, execute, runs=1, queries=[0, 1], require_all=False)
+    assert [(r["status"], r["error"], r["turn"]) for r in records] == [("fail", "ValueError: no such column", {"wall_s": 1.0})] * 2
+    assert asked == [False, True]
+    machine.busy = True
+    with pytest.raises(RuntimeError, match="busy"):
+        harness.time_queries(tmp_path, execute, runs=1, queries=[0, 1], require_all=False)
+
+
 def test_suite_summarize_reports_query_subset_and_counts(tmp_path: Path) -> None:
     report = {
         "engine": "quixote-sql",

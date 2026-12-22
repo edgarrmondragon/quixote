@@ -38,7 +38,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from benchmarks import bench_client, file_reads, prepare_vortex
-from benchmarks.engines import CONFIGURATIONS
+from benchmarks.engines import CONFIGURATIONS, ran_as_configured
 from benchmarks.tpch import harness
 from benchmarks.tpch.cpus import (
     allowed_cpus,
@@ -167,10 +167,14 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
         or not report.get("version")
     ):
         return False
-    if engine == "quixote-sql-vortex" and (report.get("frontend"), report.get("file_format")) != ("sql", "vortex"):
+    if engine in QUIXOTE_ENGINES and (
+        report.get("frontend"), report.get("file_format"), report.get("open_scans"), report.get("primary_keys")
+    ) != (
+        "plans" if engine == "quixote" else "sql", "vortex" if engine.endswith("-vortex") else "parquet",
+        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine],
+    ):
         return False
-    if engine in QUIXOTE_ENGINES and (bool(report.get("open_scans")), bool(report.get("primary_keys"))) != (
-        "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine]):
+    if not ran_as_configured(engine, report):
         return False
     if engine in QUIXOTE_ENGINES and summary.get("simd_ok") is not True:
         return False
@@ -266,6 +270,9 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
         if engine not in CONFIGURATIONS or CONFIGURATIONS[engine].engine not in bench_client.CLIENTS:
             continue
         ours = args.out_dir / f"{engine}-{threads}t.json"
+        if not ours.exists():
+            print(f"{engine} has no result at {threads} threads, so its client has nothing to be compared with", flush=True)
+            continue
         digest = hashlib.sha256(ours.read_bytes()).hexdigest()
         if checks.get(engine, {}).get("script_sha256") == digest:
             continue
@@ -292,14 +299,18 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
     return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
 
 
+# These map files into memory, which a trace of reads does not show. ClickHouse's own client is
+# left out too: it runs all executions of a query in one process, which sets no marks.
+UNTRACED_ENGINES = ("polars", "chdb", "quixote-vortex", "quixote-sql-vortex")
+
+
 def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int], manifest: dict,
                 save: Callable[[], None], command: Callable[..., tuple[list[str], dict]]) -> None:
     """Run each engine once more under strace, and record how often it opens files and reads footers."""
     recorded = manifest.setdefault("file_reads", {})
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
-        # ClickHouse's own client runs all of a query's executions in one process, which has no marks.
-        if engine in recorded or engine.endswith("-vortex") or engine.startswith("clickhouse-local"):
+        if recorded.get(engine, {}).get("threads") == threads or engine in UNTRACED_ENGINES or engine.startswith("clickhouse-local"):
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)
@@ -315,6 +326,8 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
                 run_engine(cmd, {**env, **turn_env}, None, lock_fd)
             with trace.open(errors="replace") as lines:
                 counts = file_reads.count(lines, footers)
+            if set(counts) != {q["query"] for q in json.loads(report.read_text())["queries"]}:
+                raise RuntimeError(f"{engine}: the trace does not show the start of every timed query")
         finally:
             trace.unlink(missing_ok=True)
             report.unlink(missing_ok=True)

@@ -28,6 +28,7 @@ if str(REPO_ROOT) not in sys.path:
 from benchmarks import clients
 from benchmarks.clickbench import harness
 from benchmarks.engines import CONFIGURATIONS, configurations_of
+from benchmarks.tpch.cpus import stop_children_too
 from benchmarks.clickbench.bench_chdb import chdb_query_sql
 
 
@@ -43,6 +44,7 @@ def main() -> None:
     parser.add_argument("--allow-failures", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    stop_children_too()
 
     data_dir = args.data_dir.resolve()
     local = clients.ClickHouse({"hits": harness.hits_parquet_glob(data_dir)}, args.threads,
@@ -62,7 +64,7 @@ def main() -> None:
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"query_settings": local.settings},
+        settings={"query_settings": local.settings, "options": CONFIGURATIONS[args.configuration].options},
     )
     harness.write_report(report, args.out)
 

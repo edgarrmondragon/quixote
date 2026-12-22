@@ -99,7 +99,8 @@ class DuckDB(Client):
         return f"{sql};"
 
     def command(self, script: Path, state: Path) -> list[str | Path]:
-        return [self.path, "-no-agent", "-bail"]
+        # Without -no-init the client would apply the settings of the user's ~/.duckdbrc.
+        return [self.path, "-no-init", "-no-agent", "-bail"]
 
 
 class DataFusion(Client):

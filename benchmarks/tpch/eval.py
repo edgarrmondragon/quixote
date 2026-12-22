@@ -253,16 +253,15 @@ def _execute_query(
         qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
     ):
         audited, resolve_query = _make_audited_context(session, allowed_paths)
-        file_reads.mark(query_name)
-        t0 = time.perf_counter()
-        c0 = time.process_time()
-        handle = builder(audited, tables_dir)
-        inner = resolve_query(handle)
-        result = inner.collect(profile=True) if profile else inner.collect()
-        table = pa.table(result)
-        cpu_ms = (time.process_time() - c0) * 1000.0
-        wall_ms = (time.perf_counter() - t0) * 1000.0
-        file_reads.mark()
+        with file_reads.marks(query_name):
+            t0 = time.perf_counter()
+            c0 = time.process_time()
+            handle = builder(audited, tables_dir)
+            inner = resolve_query(handle)
+            result = inner.collect(profile=True) if profile else inner.collect()
+            table = pa.table(result)
+            cpu_ms = (time.process_time() - c0) * 1000.0
+            wall_ms = (time.perf_counter() - t0) * 1000.0
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:
@@ -314,15 +313,14 @@ def _execute_sql_query(
             # An opened scan has parsed its footers before the timer starts.
             session.register(name, session.scan_parquet(resolved) if open_scans else resolved,
                              primary_key=list(TPCH_PRIMARY_KEYS[name]) if primary_keys else None)
-        file_reads.mark(query_name)
-        t0 = time.perf_counter()
-        c0 = time.process_time()
-        query = session.sql(sql_text)
-        result = query.collect(profile=True) if profile else query.collect()
-        table = pa.table(result)
-        cpu_ms = (time.process_time() - c0) * 1000.0
-        wall_ms = (time.perf_counter() - t0) * 1000.0
-        file_reads.mark()
+        with file_reads.marks(query_name):
+            t0 = time.perf_counter()
+            c0 = time.process_time()
+            query = session.sql(sql_text)
+            result = query.collect(profile=True) if profile else query.collect()
+            table = pa.table(result)
+            cpu_ms = (time.process_time() - c0) * 1000.0
+            wall_ms = (time.perf_counter() - t0) * 1000.0
         del result
         plan_text = query.explain()
         if "stream ->" in plan_text or "table ->" in plan_text:

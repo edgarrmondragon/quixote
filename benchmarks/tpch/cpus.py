@@ -190,10 +190,13 @@ class Turns:
             if not self.locked:
                 fcntl.flock(self.file, fcntl.LOCK_EX)
                 self.locked = True
-            busy = background_cpus(self.cpus) if self.limit is not None else None
-            if busy is None or busy <= self.limit:
-                self.started = time.monotonic()
-                return
+            # The engine that had the lock before us can still be giving its memory back. So keep
+            # the lock for a few seconds; whoever queues again would meet the next engine's end.
+            for _ in range(5):
+                busy = background_cpus(self.cpus) if self.limit is not None else None
+                if busy is None or busy <= self.limit:
+                    self.started = time.monotonic()
+                    return
             self._end()
             time.sleep(4.0)
         raise RuntimeError(f"other processes keep {busy} of the benchmark's CPUs busy (limit {self.limit})")
