@@ -10,6 +10,9 @@
 #include <type_traits>
 #include <utility>
 #include "quixote/error.h"
+#if defined(__aarch64__) && !defined(QUIXOTE_MASKS_PORTABLE)
+#include <arm_neon.h>
+#endif
 
 namespace quixote::detail::parquet_scan {
 namespace {
@@ -37,8 +40,79 @@ uint64_t UnpackOne(const uint8_t* group) {
   if constexpr (Width < 64) value &= (uint64_t{1} << Width) - 1;
   return value;
 }
-template<unsigned Width, class Word>
-void UnpackGroups(const uint8_t* packed, Word* out, size_t groups) {
+#if defined(__aarch64__) && !defined(QUIXOTE_MASKS_PORTABLE)
+// Functions, because a compiler may define the intrinsics as macros.
+void Store(uint32_t* out, uint32x4_t v) { vst1q_u32(out, v); }
+void Store(uint64_t* out, uint64x2_t v) { vst1q_u64(out, v); }
+uint32x4_t Narrow(uint64x2_t low, uint64x2_t high) { return vcombine_u32(vmovn_u64(low), vmovn_u64(high)); }
+
+// The values First and up of a group, one per lane. They come from 16 bytes
+// inside the group, or from its start if the group is shorter than that.
+template<unsigned Width, class Lane, unsigned First>
+struct Spread {
+  static constexpr unsigned lanes = 16 / sizeof(Lane);
+  static constexpr unsigned window = std::min(First * Width / 8, Width < 16 ? 0 : Width - 16);
+  static constexpr auto shuffle = [] {
+    std::array<uint8_t, 16> result;
+    result.fill(0xff);  // Selects zero.
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+      const unsigned bit = (First + lane) * Width;
+      for (unsigned i = 0; i < (bit % 8 + Width + 7) / 8; ++i)
+        result[lane * sizeof(Lane) + i] = bit / 8 + i - window;
+    }
+    return result;
+  }();
+  static constexpr auto shifts = [] {
+    std::array<std::conditional_t<sizeof(Lane) == 4, int32_t, int64_t>, lanes> result;
+    for (unsigned lane = 0; lane < lanes; ++lane) result[lane] = -int((First + lane) * Width % 8);
+    return result;
+  }();
+  template<class LoadWindow>
+  static auto Unpack(const uint8_t* group, LoadWindow load) {
+    const auto bytes = vqtbl1q_u8(load(group + window), vld1q_u8(shuffle.data()));
+    if constexpr (sizeof(Lane) == 4)
+      return vandq_u32(vshlq_u32(vreinterpretq_u32_u8(bytes), vld1q_s32(shifts.data())),
+                       vdupq_n_u32((1U << Width) - 1));
+    else
+      return vandq_u64(vshlq_u64(vreinterpretq_u64_u8(bytes), vld1q_s64(shifts.data())),
+                       vdupq_n_u64((uint64_t{1} << Width) - 1));
+  }
+};
+template<unsigned Width, class LoadWindow>
+void UnpackGroup(const uint8_t* group, uint32_t* out, LoadWindow load) {
+  if constexpr (Width <= 25) {
+    Store(out, Spread<Width, uint32_t, 0>::Unpack(group, load));
+    Store(out + 4, Spread<Width, uint32_t, 4>::Unpack(group, load));
+  } else {
+    Store(out, Narrow(Spread<Width, uint64_t, 0>::Unpack(group, load), Spread<Width, uint64_t, 2>::Unpack(group, load)));
+    Store(out + 4, Narrow(Spread<Width, uint64_t, 4>::Unpack(group, load), Spread<Width, uint64_t, 6>::Unpack(group, load)));
+  }
+}
+template<unsigned Width, class LoadWindow>
+void UnpackGroup(const uint8_t* group, uint64_t* out, LoadWindow load) {
+  Store(out, Spread<Width, uint64_t, 0>::Unpack(group, load));
+  Store(out + 2, Spread<Width, uint64_t, 2>::Unpack(group, load));
+  Store(out + 4, Spread<Width, uint64_t, 4>::Unpack(group, load));
+  Store(out + 6, Spread<Width, uint64_t, 6>::Unpack(group, load));
+}
+// Seven bit offsets plus the value must fit a 64-bit lane.
+template<unsigned Width> requires (Width <= 57)
+void UnpackGroups(const uint8_t* packed, size_t readable, auto* out, size_t groups) {
+  size_t i = 0, wide = groups;
+  if constexpr (Width < 16) wide = readable < 16 ? 0 : std::min(groups, (readable - 16) / Width + 1);
+  for (; i < wide; ++i) UnpackGroup<Width>(packed + i * Width, out + i * 8, [](const uint8_t* p) { return vld1q_u8(p); });
+  // Fewer than 16 readable bytes remain, so copy exactly one group at a time.
+  for (; i < groups; ++i)
+    UnpackGroup<Width>(packed + i * Width, out + i * 8, [](const uint8_t* p) {
+      std::array<uint8_t, 16> window{};
+      std::memcpy(window.data(), p, std::min(Width, 16U));
+      return vld1q_u8(window.data());
+    });
+}
+#endif
+template<unsigned Width>
+void UnpackGroups(const uint8_t* packed, size_t, auto* out, size_t groups) {
+  using Word = std::remove_pointer_t<decltype(out)>;
   for (; groups; --groups, packed += Width, out += 8)
     [&]<unsigned... I>(std::integer_sequence<unsigned, I...>) {
       ((out[I] = static_cast<Word>(UnpackOne<Width, I>(packed))), ...);
@@ -46,7 +120,10 @@ void UnpackGroups(const uint8_t* packed, Word* out, size_t groups) {
 }
 template<class Word, size_t... I>
 constexpr auto Unpackers(std::index_sequence<I...>) {
-  return std::array{&UnpackGroups<I + 1, Word>...};
+  // The overload with a constraint, for NEON, is preferred where it exists.
+  return std::array{+[](const uint8_t* packed, size_t readable, Word* out, size_t groups) {
+    UnpackGroups<I + 1>(packed, readable, out, groups);
+  }...};
 }
 
 #if defined(QUIXOTE_HAS_DELTA_AVX2) && !defined(QUIXOTE_MASKS_PORTABLE)
@@ -54,7 +131,7 @@ bool UseAvx2() { return __builtin_cpu_supports("avx2"); }
 #endif
 
 template<class Word>
-void UnpackDeltas(const uint8_t* packed, [[maybe_unused]] size_t readable, Word* out, size_t groups, unsigned width) {
+void UnpackDeltas(const uint8_t* packed, size_t readable, Word* out, size_t groups, unsigned width) {
   if (std::endian::native == std::endian::little && width == sizeof(Word) * 8) {
     std::memcpy(out, packed, groups * 8 * sizeof(Word));
     return;
@@ -63,7 +140,7 @@ void UnpackDeltas(const uint8_t* packed, [[maybe_unused]] size_t readable, Word*
   if (width <= 57 && UseAvx2()) return UnpackDeltasAvx2(packed, readable, out, groups, width);
 #endif
   static constexpr auto unpackers = Unpackers<Word>(std::make_index_sequence<sizeof(Word) == 4 ? 33 : 64>{});
-  unpackers[width - 1](packed, out, groups);
+  unpackers[width - 1](packed, readable, out, groups);
 }
 
 template<class Word>

@@ -105,7 +105,8 @@ void AllWidthsAndGeometries() {
   // 128/4 is common; DuckDB writes 2048/8.
   for (auto [block, minis] : {Geometry{128, 4}, {128, 1}, {256, 8}, {2048, 8}}) {
     for (unsigned width = 0; width <= (sizeof(Word) == 4 ? 33 : 64); ++width)
-      CheckReads(random, MakePage<Word>(random, block, minis, block + 38, width));
+      for (uint32_t count : {block + 38, block + 1})  // The second page ends with its last group.
+        CheckReads(random, MakePage<Word>(random, block, minis, count, width));
     for (uint32_t count : {0u, 1u, 2u, 8u, 9u, 33u, block, block + 1, 3 * block + 5})
       for (int repeat = 0; repeat < 8; ++repeat)
         CheckReads(random, MakePage<Word>(random, block, minis, count));

@@ -38,7 +38,7 @@ uncompressed and compressed pages (Zstd, Snappy, LZ4_RAW, Gzip and Brotli; the
 writer offers all but Brotli). Delta encoding is supported for INT32/INT64 storage,
 including Date32 and integer-backed decimals. It uses bounded page views and can
 skip unselected values without materializing a decoded page. Values unpack
-eight at a time, with AVX2 where the CPU has it, and a second pass over the
+eight at a time, with AVX2 or NEON where the CPU has it, and a second pass over the
 output adds the deltas. A selective read decodes blocks of 1,024 values and
 takes the selected ones, because a value depends on every delta before it.
 Block geometry, used widths, varints, padded body lengths and value/null counts

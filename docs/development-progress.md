@@ -2285,8 +2285,9 @@ a column. The decoder now unpacks eight values at a time, with AVX2 where the
 CPU has it, and adds the deltas in a second pass. A selective read decodes
 blocks of 1,024 values, because every delta before a value must be added anyway.
 
-`69e9213d` against the same commit with only this change, on the same host and
-in the same way as the strings below:
+`69e9213d` against the same commit with only this change (`f7335ffe`), on the
+same host and in the same way as the strings below. The change to the strings is
+in neither build:
 
 | | Files | Before | After |
 | --- | --- | ---: | ---: |
@@ -2305,8 +2306,8 @@ rounds ran each query once. CPU time for all of TPC-H on the V2 files at 32
 threads fell from 45.4 to 23.0 s. ClickBench gains little because its V2 cost is
 in long strings.
 
-ARM64 runs a portable version with fixed shifts, whose speed is not measured on
-Apple Silicon.
+ARM64 unpacks with NEON and keeps a scalar running sum. Its speed is not
+measured on Apple Silicon.
 
 ### Strings in DELTA_LENGTH_BYTE_ARRAY
 
