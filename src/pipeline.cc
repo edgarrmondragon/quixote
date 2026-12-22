@@ -2536,6 +2536,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         !(input_->scan || input_->source || input_->table) || has_distinct_ || prefix_ || moment_bytes_per_group_) return;
     const auto texts = std::ranges::count_if(plan_->keys, [](const auto& key) { return key->type.has_byte_offsets(); });
     const auto builds = [](const auto& self, const BoundExpr& e) -> bool {
+      CheckStack();
       if (e.op != Op::Column && e.op != Op::Literal && (e.type.has_byte_offsets() || e.type.is_nested())) return true;
       const auto operand = [&](const auto& child) { return child && self(self, *child); };
       return operand(e.left) || operand(e.right) || operand(e.otherwise) || std::ranges::any_of(e.fields, operand);

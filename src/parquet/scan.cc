@@ -1022,6 +1022,7 @@ State::State(const Plan& plan, std::shared_ptr<QueryBudget> budget,
 
 // A filter that costs little per value: the column against literals.
 bool ComparesLiterals(const BoundExpr& expr) {
+  CheckStack();
   auto literal = [](const BoundExpr* e) {
     while (e->op == Op::Cast) e = e->left.get();
     return e->op == Op::Literal;
