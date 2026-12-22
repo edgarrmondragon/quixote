@@ -16,9 +16,10 @@ INK = {"light": {"card": "#fafafa", "line": "#e4e4e7", "text": "#09090b", "muted
 COLORS = {name: dict(zip(("light", "dark"), colors)) for name, colors in {
     "Quixote SQL": ("#257de0", "#338ced"), "DuckDB": ("#f47230", "#e76624"), "Quixote plans": ("#00b894", "#00a888"),
     "ClickHouse local": ("#f2a600", "#d28e05"), "chDB": ("#f2a600", "#d28e05"), "DataFusion": ("#ee7fac", "#e24d8b"),
-    "Polars plans": ("#6a4ce2", "#9887ef")}.items()}
+    "Polars plans": ("#6a4ce2", "#9887ef"), "Acero plans": ("#008a17", "#0aac23")}.items()}
 SHAPES = {"Quixote SQL": "circle", "DuckDB": "square", "Quixote plans": "ring", "ClickHouse local": "triangle", "chDB": "triangle",
-          "DataFusion": "diamond", "Polars plans": "cross"}
+          "DataFusion": "diamond", "Polars plans": "cross",
+          "Acero plans": "diamond"}
 
 # One row of a chart: engine, files (v1 or v2), and seconds by thread count.
 Row = tuple[str, str, dict[int, float]]
@@ -128,7 +129,8 @@ def scaling(title: str, subtitle: str, footer: str, rows: list[Row], mode: str) 
         x_legend += 34 + 6.3 * len(engine)
     for i, (files, lines) in enumerate(panels):
         start = left + i * (width + gap)
-        svg.text(start, top - 14, f"Files {files}", color="muted", weight=650)
+        if len(panels) > 1:
+            svg.text(start, top - 14, f"Files {files}", color="muted", weight=650)
         for tick in (t for t in grid if low <= t <= high):
             svg.rule(start, y(tick), start + width, y(tick))
             if i == 0:

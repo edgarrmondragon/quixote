@@ -52,6 +52,7 @@ LABELS = {
     "quixote-sql-open": "Quixote SQL",
     "quixote-sql-open-keys": "Quixote SQL with declared keys",
     "polars": "Polars plans",
+    "acero": "Acero plans",
 }
 
 
@@ -73,7 +74,7 @@ def _load(directory: Path) -> dict:
     """One suite's reports, checked as for a chart: complete, unchanged, verified, clean and quiet."""
     suite = json.loads((directory / "suite.json").read_text())
     clickbench = suite.get("benchmark") == "clickbench"
-    loaded = (charts._load_single_clickbench if clickbench else charts._load_single_scaling)(directory)
+    loaded = (charts.load_clickbench if clickbench else charts.load_tpch)(directory)
     machine, _ = MACHINES[suite["host"]["cpu_model"]]
     files = (suite.get("rewrite") or {}).get("parquet_version")
     # V1 files that DuckDB wrote are a control, not the published V1 files.
@@ -278,6 +279,19 @@ def charts_of(summary: dict) -> dict[str, str]:
         for mode in ("light", "dark"):
             drawings[f"{chart['name']}-{mode}.svg"] = getattr(draw, chart["kind"])(chart["title"], subtitle, footer, data, mode)
     return drawings
+
+
+def local_chart(directory: Path, engines: set[str], mode: str) -> str:
+    """A chart of one TPC-H sweep on this machine. It needs no second round, and says what a published one would not allow."""
+    loaded = charts.load_tpch(directory, publication=False, exclude_engines=(set(CONFIGURATIONS) | set(LABELS)) - engines)
+    suite, records = loaded["suite"], loaded["records"]
+    rows = [(_label(engine), "v1", times) for engine, times in loaded["totals"].items() if _label(engine) in draw.COLORS]
+    busy = [charts.other_cpu_share(r) for r in records if "other_cpu_s" in r]
+    footer = (f"Source {suite['source']['commit'][:10]}" + (" with uncommitted changes" if suite["source"]["dirty"] else "")
+              + (f". Other processes used at most {max(busy):.1%} of the cores." if len(busy) == len(records)
+                 else ". Other processes were not measured."))
+    return draw.scaling(f"TPC-H SF {suite['data_scale']} by thread count", f"{suite['host']['cpu_model']}, logarithmic scales, lower is better",
+                        footer, rows, mode)
 
 
 def update(pages: list[Path], summary: dict, *, write: bool) -> list[Path]:

@@ -178,14 +178,11 @@ def main() -> None:
     print(summary)
     if len(threads.split(",")) > 1:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
-        import render_benchmark_charts as charts
+        import publish_benchmarks
 
-        # A local chart states how busy the machine was and whether the checkout had
-        # uncommitted changes. Only a published chart refuses such runs.
         # The directory may hold another configuration from an earlier run.
-        data = charts.load_scaling(out_dir, publication=False, exclude_engines=set(CONFIGURATIONS) - set(engines))
         for mode in ("light", "dark"):
-            (out_dir / f"scaling-{mode}.svg").write_text(charts.render_scaling_svg(data, mode))
+            (out_dir / f"scaling-{mode}.svg").write_text(publish_benchmarks.local_chart(out_dir, set(engines), mode))
     print(f"Results, summary.md and charts are in {out_dir}")
 
 
