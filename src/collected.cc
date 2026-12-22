@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "collected.h"
+#include "kernels_visit.h"
 #include "nested.h"
 
 #include <algorithm>
@@ -36,21 +37,37 @@ T Take(const char*& at) {
   return value;
 }
 
+// One field of a row. Rows are compared one at a time, so it is kept smaller than a CellValue.
+struct StoredValue {
+  bool valid = false;
+  Int128 number = 0;
+  std::string_view text;  // Of a nested value, its encoded cell.
+};
+StoredValue ValueAt(const Type& type, const Vector& values, uint64_t row) {
+  if (!IsValid(values, row)) return {};
+  if (type.has_byte_offsets()) return {.valid = true, .text = *ReadString(values, row)};
+  return {.valid = true, .number = ReadLane(values, row)};
+}
 // Reads one field and moves past it.
-CellValue TakeField(const Type& type, const char*& at) {
+StoredValue TakeValue(const Type& type, const char*& at) {
   if (!Take<uint8_t>(at)) return {};
   if (type.is_nested() || type.has_byte_offsets()) {
     const auto size = Take<uint32_t>(at);
-    const std::string_view bytes(at, size);
     at += size;
-    return type.is_nested() ? DecodeCell(type, bytes) : CellValue{.valid = true, .text = bytes};
+    return {.valid = true, .text = {at - size, size}};
   }
   return VisitCollectedType(type, [&](auto kind) {
-    return CellValue{.valid = true, .number = CollectedLane(Take<decltype(kind)>(at))};
+    return StoredValue{.valid = true, .number = CollectedLane(Take<decltype(kind)>(at))};
   });
 }
+CellValue TakeField(const Type& type, const char*& at) {
+  const auto value = TakeValue(type, at);
+  if (value.valid && type.is_nested()) return DecodeCell(type, value.text);
+  return {.valid = value.valid, .number = value.number, .text = value.text};
+}
 
-int CompareValues(const Type& type, const CellValue& a, const CellValue& b) {
+template <class Value>
+int CompareValues(const Type& type, const Value& a, const Value& b) {
   if (type.has_byte_offsets()) return a.text.compare(b.text);
   if (type.is_floating()) return FloatCompare(FloatValue(a.number, type), FloatValue(b.number, type));
   return (a.number > b.number) - (a.number < b.number);
@@ -70,7 +87,7 @@ CellValue ValueOf(const Type& type, const Entry& entry) {
 template <class KeyType, class Left, class Right>
 int CompareKeys(Int128 flags, size_t keys, KeyType type, Left left, Right right) {
   for (size_t k = 0; k < keys; ++k, flags >>= 2) {
-    const CellValue x = left(k), y = right(k);
+    const StoredValue x = left(k), y = right(k);
     if (x.valid != y.valid) return x.valid == ((flags & 2) != 0) ? 1 : -1;
     if (!x.valid) continue;
     if (const int order = CompareValues(type(k), x, y)) return flags & 1 ? -order : order;
@@ -80,14 +97,14 @@ int CompareKeys(Int128 flags, size_t keys, KeyType type, Left left, Right right)
 int CompareEntries(const BoundExpr& expr, const Entry& a, const Entry& b) {
   auto left = a.keys, right = b.keys;
   const auto type = [&](size_t k) -> const Type& { return expr.fields[k + 1]->type; };
-  return CompareKeys(expr.decimal, expr.fields.size() - 1, type, [&](size_t k) { return TakeField(type(k), left); },
-                     [&](size_t k) { return TakeField(type(k), right); });
+  return CompareKeys(expr.decimal, expr.fields.size() - 1, type, [&](size_t k) { return TakeValue(type(k), left); },
+                     [&](size_t k) { return TakeValue(type(k), right); });
 }
 
 // Where the keys of a stored row start. Its fields are the condition, the value and the keys.
-const char* StoredKeys(const Type& row, const char* at) {
+const char* StoredKeys(std::span<const Field> fields, const char* at) {
   at += sizeof(uint32_t);
-  (void)TakeField(row.fields()[1].type, at);
+  (void)TakeValue(fields[1].type, at);
   return at;
 }
 
@@ -117,14 +134,15 @@ PairMoments LoadMoments(std::string_view bytes) {
 void StoreMoments(const PairMoments& moments, std::pmr::string& state) {
   state.assign(reinterpret_cast<const char*>(&moments), sizeof(moments));
 }
-PairMoments OnePair(const Type& row_type, const Vector& values, uint64_t row) {
-  const auto number = [&](size_t f) {
-    const auto& type = row_type.fields()[f].type;
-    const auto lane = ReadLane(values.packed_fields[f], row);
-    return type.is_floating() ? FloatValue(lane, type)
-                              : static_cast<double>(lane) / static_cast<double>(DecimalPower(type.scale()));
+double NumberAt(const Type& type, const Vector& values, uint64_t row) {
+  const auto lane = ReadLane(values, row);
+  if (type.is_floating()) return FloatValue(lane, type);
+  // Converting 128 bits takes a function call. Most numbers fit in 64.
+  const auto narrow = [](Int128 n) {
+    const auto low = static_cast<int64_t>(n);
+    return low == n ? static_cast<double>(low) : static_cast<double>(n);
   };
-  return {.count = 1, .mean_y = number(1), .mean_x = number(2)};
+  return type.scale() ? narrow(lane) / narrow(DecimalPower(type.scale())) : narrow(lane);
 }
 // Null for too few pairs. A division by zero gives NaN, as in DuckDB.
 std::optional<double> Statistic(Op op, const PairMoments& m) {
@@ -251,22 +269,20 @@ void AddToStored(const BoundExpr& aggregate, const Vector& values, uint64_t row,
   const auto& type = aggregate.left->type;
   if (aggregate.op == Op::Collect) return CollectValue(type, values, row, state);
   if (aggregate.op == Op::CoMoments) {
-    auto pair = OnePair(type, values, row);
-    if (!state.empty()) {
-      auto moments = LoadMoments(state);
-      moments.Merge(pair);
-      pair = moments;
-    }
-    return StoreMoments(pair, state);
+    const auto fields = type.fields();
+    const auto number = [&](size_t f) { return NumberAt(fields[f].type, values.packed_fields[f], row); };
+    auto moments = state.empty() ? PairMoments{} : LoadMoments(state);
+    moments.Merge({.count = 1, .mean_y = number(1), .mean_x = number(2)});
+    return StoreMoments(moments, state);
   }
   if (!state.empty()) {
-    const auto keys = type.fields().size() - 2;
-    if (!keys) return;
-    const auto key_type = [&](size_t k) -> const Type& { return type.fields()[k + 2].type; };
-    auto kept = StoredKeys(type, state.data());
-    const int order = CompareKeys(aggregate.decimal, keys, key_type,
-        [&](size_t k) { return CellAt(key_type(k), values.packed_fields[k + 2], row); },
-        [&](size_t k) { return TakeField(key_type(k), kept); });
+    const auto fields = type.fields();
+    if (fields.size() == 2) return;
+    const auto key_type = [&](size_t k) -> const Type& { return fields[k + 2].type; };
+    auto kept = StoredKeys(fields, state.data());
+    const int order = CompareKeys(aggregate.decimal, fields.size() - 2, key_type,
+        [&](size_t k) { return ValueAt(key_type(k), values.packed_fields[k + 2], row); },
+        [&](size_t k) { return TakeValue(key_type(k), kept); });
     if (order >= 0) return;
   }
   // Build the row aside, so that running out of memory leaves the state as it was.
@@ -285,12 +301,12 @@ void MergeStored(const BoundExpr& aggregate, std::string_view other, std::pmr::s
     moments.Merge(LoadMoments(other));
     StoreMoments(moments, state);
   } else {
-    const auto& type = aggregate.left->type;
-    const auto key_type = [&](size_t k) -> const Type& { return type.fields()[k + 2].type; };
-    auto kept = StoredKeys(type, state.data()), candidate = StoredKeys(type, other.data());
-    if (CompareKeys(aggregate.decimal, type.fields().size() - 2, key_type,
-                    [&](size_t k) { return TakeField(key_type(k), candidate); },
-                    [&](size_t k) { return TakeField(key_type(k), kept); }) < 0) {
+    const auto fields = aggregate.left->type.fields();
+    const auto key_type = [&](size_t k) -> const Type& { return fields[k + 2].type; };
+    auto kept = StoredKeys(fields, state.data()), candidate = StoredKeys(fields, other.data());
+    if (CompareKeys(aggregate.decimal, fields.size() - 2, key_type,
+                    [&](size_t k) { return TakeValue(key_type(k), candidate); },
+                    [&](size_t k) { return TakeValue(key_type(k), kept); }) < 0) {
       state.assign(other);
     }
   }
