@@ -780,6 +780,10 @@ bool GroupState::PackDistinct(const GroupState& source, std::span<const uint32_t
 void GroupState::CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_width) {
   const PackedLayout layout(tuple_width);
   const unsigned suffix_bits = layout.shifts[key_count_ - 1];
+  const auto counted = CountedKey(plan);
+  const auto counts = [&](uint64_t word) -> uint64_t {
+    return counted == SIZE_MAX || ((word >> layout.shifts[counted]) & layout.masks[counted]) != layout.masks[counted];
+  };
   // Large partitions fit in cache. A stable byte pass can skip every lane
   // shared by the whole partition. The final span may point at either buffer.
   std::pmr::vector<uint64_t> scratch(resource_);
@@ -806,9 +810,9 @@ void GroupState::CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_wi
   }
   for (size_t i = 0; i < tuples.size();) {
     const auto prefix = tuples[i] >> suffix_bits;
-    uint64_t count = 1;
+    uint64_t count = counts(tuples[i]);
     while (++i < tuples.size() && (tuples[i] >> suffix_bits) == prefix)
-      count += tuples[i] != tuples[i - 1];
+      count += tuples[i] != tuples[i - 1] && counts(tuples[i]);
     // Each run is a new group, and this partition is ready to publish.
     // Append the dense payload directly without constructing a lookup index.
     uint64_t hash = 0;
@@ -826,13 +830,21 @@ void GroupState::CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_wi
   }
 }
 
-void GroupState::CountPrefixes(const GroupState& distinct, size_t begin) {
-  for (size_t id = begin; id < distinct.size(); ++id) {
+// COUNT(x) of distinct tuples skips those with a null in place of x. COUNT(*)
+// takes them all.
+size_t CountedKey(const BoundPlan& count) {
+  const auto& value = *count.values.front();
+  return value.op == Op::Count ? value.left->column : SIZE_MAX;
+}
+
+void GroupState::CountPrefixes(const GroupState& distinct, size_t begin, size_t end) {
+  const auto counted = CountedKey(plan);
+  for (size_t id = begin; id < end; ++id) {
     const auto keys = distinct.Key(id).first(key_count_);
     const auto valid = distinct.Valid(id).first(key_count_);
     uint64_t hash = 0;
     for (size_t c = 0; c < key_count_; ++c) hash = HashGroupKey(hash, keys[c], valid[c]);
-    ++accumulators_[FindOrInsert(keys, valid, hash)].count;
+    accumulators_[FindOrInsert(keys, valid, hash)].count += counted == SIZE_MAX || distinct.Valid(id)[counted];
   }
 }
 
@@ -1314,7 +1326,36 @@ void GroupState::AddDecimals(size_t aggregate, const Vector& v, std::span<const 
   }
 }
 
-void GroupState::Partition(std::size_t begin, std::size_t count, Buckets& buckets, size_t prefix) const {
+// Strings hash by their text, so that contexts with other intern IDs agree.
+uint32_t GroupState::PartitionHash(std::span<const int64_t> keys, std::span<const uint8_t> valid) const {
+  uint32_t hash = 0;
+  for (size_t c = 0; c < keys.size(); ++c) {
+    const auto part = InternedGroupKey(plan.keys[c]->type) && valid[c] ? static_cast<uint32_t>(strings.HashOf(keys[c]))
+                                                                      : HashNumericGroupKey(keys[c], valid[c]);
+    hash ^= part + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+  }
+  return hash;
+}
+
+void GroupState::SamplePrefixes(size_t prefix, size_t samples, std::pmr::vector<uint32_t>& hashes) const {
+  const auto step = std::max<size_t>(1, size() / samples);
+  for (size_t i = 0; i < size(); i += step) {
+#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
+    if (i >= hashes_.size()) {
+      std::array<int64_t, 4> keys;
+      std::array<uint8_t, 4> valid;
+      PackedLayout(key_count_).Decode(packed_rows_[i - hashes_.size()], std::span(keys).first(prefix),
+                                      std::span(valid).first(prefix));
+      hashes.push_back(PartitionHash(std::span(keys).first(prefix), std::span(valid).first(prefix)));
+      continue;
+    }
+#endif
+    hashes.push_back(PartitionHash(Key(i).first(prefix), Valid(i).first(prefix)));
+  }
+}
+
+void GroupState::Partition(std::size_t begin, std::size_t count, Buckets& buckets, size_t prefix,
+                           std::span<const uint32_t> heavy) const {
   const bool strings_in_key = std::ranges::any_of(plan.keys,
       [](const auto& key) { return InternedGroupKey(key->type); });
   const auto width = prefix ? prefix : key_count_;
@@ -1330,23 +1371,15 @@ void GroupState::Partition(std::size_t begin, std::size_t count, Buckets& bucket
     }
     return bucket;
   };
-  auto partition_hash = [&](std::span<const int64_t> keys, std::span<const uint8_t> presence) {
-    uint32_t hash = 0;
-    for (size_t c = 0; c < width; ++c) {
-      const auto key = keys[c];
-      const bool valid = presence[c];
-      uint32_t part;
-      if (!InternedGroupKey(plan.keys[c]->type) || !valid) part = HashNumericGroupKey(key, valid);
-      else part = static_cast<uint32_t>(strings.HashOf(key));
-      hash ^= part + 0x9e3779b9u + (hash << 6) + (hash >> 2);
-    }
-    return hash;
-  };
   const auto end = std::min(begin + count, hashes_.size());
   for (size_t i = begin; i < end; ++i) {
     auto hash = static_cast<uint32_t>(hashes_[i]);
     if (strings_in_key || prefix) {
-      hash = partition_hash(Key(i), Valid(i));
+      hash = PartitionHash(Key(i).first(width), Valid(i).first(width));
+      if (std::ranges::binary_search(heavy, hash)) {
+        bucket_for(PartitionHash(Key(i), Valid(i))).push_back(static_cast<uint32_t>(i));
+        continue;
+      }
     } else if (key_count_ == 1) {
       // Keep nearby integer keys together for ordered inputs such as lineitem.
       hash = HashNumericGroupKey(Key(i)[0] >> 8, true);
@@ -1367,13 +1400,27 @@ void GroupState::Partition(std::size_t begin, std::size_t count, Buckets& bucket
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
   if (begin + count > hashes_.size()) {
     const PackedLayout layout(key_count_);
-    const unsigned suffix = layout.shifts[prefix - 1];
+    const unsigned suffix = prefix ? layout.shifts[prefix - 1] : 0;
     std::array<int64_t, 4> keys;
     std::array<uint8_t, 4> valid;
     for (size_t i = std::max(begin, hashes_.size()); i < begin + count;) {
       const auto word = packed_rows_[i - hashes_.size()];
-      layout.Decode(word, std::span(keys).first(prefix), std::span(valid).first(prefix));
-      auto& bucket = bucket_for(partition_hash(keys, valid));
+      layout.Decode(word, std::span(keys).first(key_count_), std::span(valid).first(key_count_));
+      if (!prefix) {
+        // The hash that the same tuple has where it is not packed.
+        uint64_t whole = 0;
+        if (strings_in_key) whole = PartitionHash(std::span(keys).first(key_count_), std::span(valid).first(key_count_));
+        else for (size_t c = 0; c < key_count_; ++c) whole = HashGroupKey(whole, keys[c], valid[c]);
+        bucket_for(static_cast<uint32_t>(whole)).push_back(static_cast<uint32_t>(i++));
+        continue;
+      }
+      const auto hash = PartitionHash(std::span(keys).first(prefix), std::span(valid).first(prefix));
+      if (std::ranges::binary_search(heavy, hash)) {
+        bucket_for(PartitionHash(std::span(keys).first(key_count_), std::span(valid).first(key_count_)))
+            .push_back(static_cast<uint32_t>(i++));
+        continue;
+      }
+      auto& bucket = bucket_for(hash);
       do { bucket.push_back(static_cast<uint32_t>(i++)); }
       while (i < begin + count && (packed_rows_[i - hashes_.size()] >> suffix) == (word >> suffix));
     }
@@ -1945,8 +1992,7 @@ Batch GroupState::EncodePartials(const std::shared_ptr<QueryBudget>& budget, con
       if (width == 8) header.Put(static_cast<uint64_t>(record.size - width));
       else header.Put(static_cast<uint32_t>(record.size - width));
     }
-    if (prefix && !aggregate_count_) record.Put(Accumulator{.count = 1});
-    else PutPartial(record, *this, row, short_bytes != 0, dense);
+    PutPartial(record, *this, row, short_bytes != 0, dense);
     return record.size;
   };
 

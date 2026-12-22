@@ -196,7 +196,7 @@ struct GroupSpill {
   GroupSpill(std::pmr::memory_resource* resource, size_t contexts, uint64_t limit, const BoundPlan& plan,
              size_t distinct_operands = 0)
       : frame_schema(GroupState::SpillSchema(plan)), memory(resource), context_memory(resource),
-        partitions(fanout, resource), prefixes(fanout, resource),
+        partitions(fanout, resource),
         runs(resource), numeric(resource), distinct_files(resource), distinct_runs(resource),
         replays(resource), max_replay_width(contexts), tails(contexts, resource), flush_offsets(contexts, resource),
         deferred_bitmaps(contexts, resource), nested_values(resource), input_bytes(limit / contexts / 16),
@@ -350,7 +350,7 @@ struct GroupSpill {
   const Schema& frame_schema;
   GroupMemory memory;
   std::pmr::deque<GroupMemory> context_memory;
-  Files partitions, prefixes;
+  Files partitions;
   std::pmr::vector<Run> runs;
   std::pmr::vector<NumericPartitions> numeric;
   std::pmr::vector<Files> distinct_files;
@@ -400,12 +400,14 @@ struct GroupSpill {
   bool one_frame = false;
   size_t source = 0, position = 0;
   size_t input_rows = 32768;
-  bool coordinating = false, spilled = false, counting_prefixes = false, splitting = false;
+  bool coordinating = false, spilled = false, splitting = false;
 };
 
-// DISTINCT(a, b, ...) followed by GROUP BY(a, ...) COUNT(*) can count each
-// newly merged tuple in the partition that owns its prefix. Null is a key in
-// both stages; two null suffixes still represent just one distinct tuple.
+// DISTINCT(a, b, ...) followed by GROUP BY(a, ...) COUNT(*) or COUNT(b) can count
+// the tuples of a partition once they are distinct. The next stage then adds up
+// a few counts in place of every tuple. So one prefix can spread over several
+// partitions. Null is a key in both stages; two null suffixes still represent
+// just one distinct tuple, which COUNT(b) leaves out.
 bool CanCountPrefixes(const BoundPlan& distinct, const BoundPlan& count) {
 #if defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
   return false;
@@ -413,11 +415,27 @@ bool CanCountPrefixes(const BoundPlan& distinct, const BoundPlan& count) {
   if (!distinct.aggregate || !distinct.values.empty() || distinct.row_limit || distinct.single_row ||
       !count.aggregate || !count.predicates.empty() || count.keys.empty() ||
       count.keys.size() >= distinct.keys.size() || count.values.size() != 1 ||
-      count.values[0]->op != Op::CountRows || count.row_limit || count.single_row) return false;
+      count.row_limit || count.single_row) return false;
+  const auto& value = *count.values[0];
+  if (value.op != Op::CountRows && !(value.op == Op::Count && value.left->op == Op::Column &&
+                                     value.left->column >= count.keys.size())) return false;
   for (size_t i = 0; i < count.keys.size(); ++i)
     if (count.keys[i]->op != Op::Column || count.keys[i]->column != i) return false;
   return true;
 #endif
+}
+
+// The stage after such a count.
+std::shared_ptr<const BoundPlan> SumPrefixCounts(const BoundPlan& count) {
+  auto plan = std::make_shared<BoundPlan>();
+  plan->schema = count.schema;
+  plan->keys = count.keys;
+  plan->aggregate = true;
+  auto sum = std::make_shared<BoundExpr>(*count.values[0]);
+  sum->op = Op::Sum;
+  sum->left = std::make_shared<BoundExpr>(BoundExpr{Op::Column, Type::Int64, false, count.keys.size()});
+  plan->values.push_back(std::move(sum));
+  return plan;
 }
 
 // After input settles each context distributes its dense group IDs. A single
@@ -434,7 +452,7 @@ struct ParallelGroupMerge {
   ParallelGroupMerge(std::pmr::memory_resource* resource, const BoundPlan& plan,
                      size_t inputs, size_t partitions, const BoundPlan* prefix, size_t packed_limit = 32768)
       : sources(resource), targets(partitions, resource), cursors(partitions, resource),
-        counts(resource), next_partition(inputs, resource), packed_limit(packed_limit) {
+        counts(resource), heavy(resource), next_partition(inputs, resource), packed_limit(packed_limit) {
     std::iota(next_partition.begin(), next_partition.end(), size_t{0});
     sources.reserve(inputs);
     for (size_t i = 0; i < inputs; ++i) sources.emplace_back(resource, partitions);
@@ -480,7 +498,7 @@ struct ParallelGroupMerge {
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
       if (!counts.empty()) {
         auto& subtotal = counts[partition];
-        subtotal.CountPrefixes(target, first_new);
+        subtotal.CountPrefixes(target, first_new, target.size());
       }
 #endif
       remaining -= count;
@@ -505,6 +523,8 @@ struct ParallelGroupMerge {
   std::pmr::vector<GroupContext> targets;
   std::pmr::vector<Cursor> cursors;
   std::pmr::vector<GroupState> counts;
+  // Hashes of the prefixes that would overfill a partition, in order.
+  std::pmr::vector<uint32_t> heavy;
   std::pmr::vector<size_t> next_partition;
   size_t packed_limit;
   size_t sources_done = 0, targets_done = 0;
@@ -1307,8 +1327,9 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
           // The partitions group rows by the stored plan, which shows a distinct aggregate
           // as its plain reduction, so a plan with distinct aggregates keeps its contexts.
           !has_distinct_ &&
-          RadixGroupState::Eligible(*plan_, groups_.size(), prefix_ != nullptr, SumPredicate() != nullptr) &&
-          groups_[index].state) {
+          // Tuples that fit a word are counted faster by a sort.
+          groups_[index].state && groups_[index].state->PackedRows() <= groups_[index].state->size() / 2 &&
+          RadixGroupState::Eligible(*plan_, groups_.size(), false, SumPredicate() != nullptr)) {
         groups_[index].input_rows += selection ? selection->size() : count;
         const auto batches = ++groups_[index].batches;
         const auto& g = *groups_[index].state;
@@ -1545,6 +1566,14 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     std::pmr::vector<Accumulator> accumulators;
     std::pmr::vector<DecimalSum> decimals;
     bool finished = false, pruning = false;
+    // The counts of a partition of distinct tuples, while it is being counted.
+    struct PrefixCounts {
+      PrefixCounts(std::pmr::memory_resource* resource, const BoundPlan& plan, GroupKeyStorage* keys)
+          : state(resource, plan, keys) {}
+      GroupState state;
+      size_t tuples = 0;
+    };
+    std::shared_ptr<PrefixCounts> counts;
   };
   Column MakePositionColumn(uint64_t slice_ordinal, uint64_t count,
                             std::optional<std::span<const uint32_t>> source_rows,
@@ -1789,7 +1818,38 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
   // Finishes `count` groups. Returns nothing if the next stage needs none.
   std::optional<Batch> FinishRows(const BoundPlan& plan, const GroupState& groups, size_t begin, size_t count) {
     if (SumPredicate()) return SumPredicate()->Reduce(budget_, resource_.get(), groups, begin, count);
+    if (prefix_ && &groups.plan == plan_.get())
+      return KeepGroups(ReduceTuples(budget_, resource_.get(), *prefix_, groups, begin, count));
     return KeepGroups(ReduceGroups(budget_, resource_.get(), plan, groups, begin, count));
+  }
+
+  // Counts the distinct tuples of a finished partition for each prefix, one
+  // step a call. Returns whether it is done. Where nearly every tuple starts a
+  // prefix there is little to add up, and the tuples stay as they are.
+  bool CountPartition(GroupContext& partition, Local& local) {
+#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
+    auto& tuples = *partition.state;
+    if (!prefix_ || &tuples.plan != plan_.get() || !tuples.size()) return true;
+    if (!local.counts) {
+      auto* memory = spill_ ? static_cast<std::pmr::memory_resource*>(&spill_->memory) : resource_.get();
+      local.counts = std::allocate_shared<typename Local::PrefixCounts>(
+          ResourceAllocator<typename Local::PrefixCounts>(resource_), memory, *prefix_, &*partition.key_storage);
+    }
+    auto& counts = local.counts->state;
+    const auto end = std::min(tuples.size(), local.counts->tuples + 32768);
+    counts.CountPrefixes(tuples, local.counts->tuples, end);
+    local.counts->tuples = end;
+    if (counts.size() > end / 2) {
+      local.counts.reset();
+      return true;
+    }
+    if (end < tuples.size()) return false;
+    // Both states use the partition's arena, so the intern IDs stay good.
+    counts.strings = std::move(tuples.strings);
+    partition.state.emplace(std::move(counts));
+    local.counts.reset();
+#endif
+    return true;
   }
 
   struct GroupSlice {
@@ -1950,15 +2010,20 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     // none; it keeps the shortcuts below from skipping it.
     bool appended = false;
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
-    appended = std::ranges::any_of(groups_, [](const auto& g) { return g.state->HasAppended(); });
+    // Packed tuples can repeat as well, until a sort or a merge.
+    size_t packed_rows = 0;
+    for (const auto& group : groups_) packed_rows += group.state->PackedRows();
+    // A sort counts tuples that fit a word for each prefix at once.
+    const bool packed = packed_rows > (to_merge + groups_[largest].state->size()) / 2;
+    appended = packed_rows || std::ranges::any_of(groups_, [](const auto& g) { return g.state->HasAppended(); });
     const auto& destination = *groups_[largest].state;
-    if (!prefix_ && std::ranges::all_of(groups_, [&](const auto& g) { return destination.CoversDistinct(*g.state); })) {
+    if (!packed_rows && std::ranges::all_of(groups_, [&](const auto& g) { return destination.CoversDistinct(*g.state); })) {
       // Merge disjoint blocks of the shared key domain in parallel.
       dense_merge_ = locals_.size() > 1 && groups_.size() > 1 &&
                      destination.DistinctWords() > GroupState::kDenseBlockWords;
       return;
     }
-    if (spillable && (prefix_ || std::ranges::any_of(groups_, [](const auto& g) {
+    if (spillable && (packed || std::ranges::any_of(groups_, [](const auto& g) {
           return g.state->DistinctWords() != 0;
         })) && MergeWouldExceedShare(to_merge + destination.size())) {
       merge_target_.reset();
@@ -1967,8 +2032,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       return;
     }
     for (auto& group : groups_) group.state->MaterializeDistinct();
-    if (!prefix_ && !appended && !has_distinct_ && (to_merge == 0 || (to_merge >= 32768 && PrepareOrderedGroups(to_merge)))) return;
-    if (!prefix_ && !appended && !has_distinct_ && to_merge >= 32768 && PrepareRangeGroups(to_merge + destination.size())) return;
+    if (!appended && !has_distinct_ && (to_merge == 0 || (to_merge >= 32768 && PrepareOrderedGroups(to_merge)))) return;
+    if (!appended && !has_distinct_ && to_merge >= 32768 && PrepareRangeGroups(to_merge + destination.size())) return;
     uint64_t compact_expand_bytes = 0;
     const uint64_t expand_row = sizeof(uint8_t) + sizeof(GroupHash) + sizeof(DecimalSum);
     for (const auto& group : groups_) {
@@ -1978,7 +2043,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         else compact_expand_bytes += n * expand_row;
       }
     }
-    if (spillable && !prefix_) {
+    if (spillable && !packed) {
       const size_t total_rows = to_merge + groups_[largest].state->size();
       const bool parallel_merge = to_merge >= 32768 || appended;
       if (parallel_merge || to_merge > 0 || compact_expand_bytes > 0) {
@@ -1994,8 +2059,10 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       }
     }
     for (auto& group : groups_) group.state->ExpandOrderedSums();
+#else
+    constexpr bool packed = false;
 #endif
-    if (prefix_) {
+    if (packed) {
       const auto rows = to_merge + groups_[largest].state->size();
       // Larger cache-resident sorts amortize per-partition dictionaries and
       // output batches. Keep the smaller sort buffers for tight budgets.
@@ -2003,6 +2070,18 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       const auto partitions = std::max(std::min<size_t>({8, groups_.size(), 1 + to_merge / 4096}),
                                        std::min<size_t>(2048, 1 + rows / target_rows));
       parallel_merge_.emplace(resource_.get(), *plan_, groups_.size(), partitions, prefix_.get(), 2 * target_rows);
+      // A prefix with more tuples than a partition should hold would keep one
+      // context busy while the others wait. Spread its tuples by all of their
+      // keys. The next stage adds up its counts.
+      std::pmr::vector<uint32_t> sample(resource_.get());
+      for (const auto& group : groups_) group.state->SamplePrefixes(prefix_->keys.size(), 128, sample);
+      std::ranges::sort(sample);
+      auto& heavy = parallel_merge_->heavy;
+      for (size_t i = 0; i < sample.size();) {
+        const auto first = i;
+        while (i < sample.size() && sample[i] == sample[first]) ++i;
+        if (i - first > 1 && (i - first) * rows > target_rows * sample.size()) heavy.push_back(sample[first]);
+      }
     } else if (to_merge >= 32768 || appended) {
 #if defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
       if (spillable && MergeExceedsHeadroom(to_merge + groups_[largest].state->size(), true, largest)) {
@@ -2038,7 +2117,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       const auto& state = *groups_[index].state;
       const auto count = std::min<size_t>(32768, state.size() - source.offset);
       lock.unlock();
-      state.Partition(source.offset, count, source.buckets, prefix_ ? prefix_->keys.size() : 0);
+      state.Partition(source.offset, count, source.buckets, merge.counts.empty() ? 0 : prefix_->keys.size(), merge.heavy);
       lock.lock();
       source.offset += count;
       if (source.offset == state.size()) {
@@ -2052,7 +2131,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     lock.unlock();
     if (merge.cursors[partition].source != groups_.size()) merge.Merge(partition, groups_);
     const bool done = merge.cursors[partition].source == groups_.size() &&
-        (!GroupLimit() || merge.targets[partition].state->KeepTopK(*GroupLimit()));
+        (!GroupLimit() || merge.targets[partition].state->KeepTopK(*GroupLimit())) &&
+        CountPartition(merge.targets[partition], locals_[index]);
     lock.lock();
     if (!done) return InvokeResult::Ready;
     merge.next_partition[index] += groups_.size();
@@ -2190,7 +2270,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     auto& pruning = locals_[index].pruning;
     if (!pruning && !radix->DrainPartitionFinal(p, step_rows)) return InvokeResult::Ready;
     auto& target = radix->targets()[p].state;
-    if (GroupLimit() && target && !target->KeepTopK(*GroupLimit())) {
+    if (target && ((GroupLimit() && !target->KeepTopK(*GroupLimit())) ||
+                   !CountPartition(radix->targets()[p], locals_[index]))) {
       pruning = true;
       return InvokeResult::Ready;
     }
@@ -2525,7 +2606,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
   }
 
   bool CanParallelPublishReplays() const {
-    return spill_->replays.size() > 1 && !(prefix_ && !spill_->counting_prefixes) &&
+    return spill_->replays.size() > 1 &&
         budget_->state()->limit / groups_.size() >= (4u << 20);
   }
 
@@ -2767,7 +2848,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     auto& replay = spill.replays[index];
     auto& group = groups_[index];
     const auto& run = spill.runs[spill.runs.size() - 1 - replay.run];
-    const auto& plan = spill.counting_prefixes ? *prefix_ : *plan_;
+    const auto& plan = *plan_;
     if (!spill.replay_limited && !replay.limited && !replay.pruning) {
       if (!run.buffered && !replay.read_pending) {
         const auto& file = *run.file;
@@ -2898,7 +2979,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     using Phase = GroupSpill::Phase;
     auto& spill = *spill_;
     auto& position = spill.position;
-    const auto& plan = spill.counting_prefixes ? *prefix_ : *plan_;
+    const auto& plan = *plan_;
     const auto frame_bytes = std::max<uint64_t>(1, std::min<uint64_t>(1 << 20, budget_->state()->limit / 64));
     if (spill.phase == Phase::Flush) {
       ProfileScope flush(output_->op, "GroupBy.Spill");
@@ -3111,11 +3192,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         if (spill.numeric.front().partitions.empty()) spill.numeric.clear();
         return InvokeResult::Ready;
       }
-      if (spill.runs.empty() && prefix_ && !spill.counting_prefixes) {
-        spill.counting_prefixes = true;
-        spill.Push(spill.prefixes, 1);
-        return InvokeResult::Ready;
-      }
       if (spill.runs.empty()) {
         DrainOrdered();
         if (!ordered_.empty()) {
@@ -3243,12 +3319,6 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         spill.replays.clear();
         spill.phase = Phase::Read;
       }
-    } else if (prefix_ && !spill.counting_prefixes) {
-      // Each unique full tuple contributes one row to the prefix count. The
-      // second disk pass combines prefixes even when their suffixes were skewed.
-      ProfileScope write(output_->op, "GroupBy.Spill");
-      auto batch = target.EncodePartials(budget_, spill.frame_schema, position, 4096, frame_bytes, prefix_->keys.size());
-      spill.Write(query, budget_, spill.prefixes, batch, 0, resource_.get());
     } else {
       const auto max_rows = SpillPublishRows(1);
       const bool multi_buffer = max_rows > 1024;
@@ -4602,7 +4672,9 @@ void AppendStages(std::vector<Stage>& stages, std::shared_ptr<Input> input,
     std::shared_ptr<const BoundPlan> prefix;
     if (contexts > 1 && next != plans.rend() && CanCountPrefixes(*stage, **next)) {
       prefix = *next;
-      ++it;
+      auto sum = SumPrefixCounts(*prefix);
+      if (*next == plan) plan = sum;
+      *next = std::move(sum);
     }
     const bool last = *it == plan;
     auto destination = last ? output : Channel(output->profiler);
@@ -4646,7 +4718,7 @@ void AppendStages(std::vector<Stage>& stages, std::shared_ptr<Input> input,
     auto prepared = MakeStagePipeline(input, stage, destination, last && collect,
                                       contexts, limit, false, filters, std::move(groups));
     stages.push_back({std::move(prepared.invoke), destination, begin, input->source ? input : nullptr});
-    input = std::make_shared<Input>((*it)->schema, destination);
+    input = std::make_shared<Input>(prefix ? prefix->schema : (*it)->schema, destination);
   }
 }
 }  // namespace

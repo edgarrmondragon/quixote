@@ -146,6 +146,9 @@ struct GroupTopK {
 
 // Dense payloads are independent of SwissTable slot order.
 // Only the owning execution context mutates this state until final merging.
+// The key of the distinct tuples that a count must find valid, or SIZE_MAX.
+size_t CountedKey(const BoundPlan& count);
+
 class GroupState {
  public:
   GroupState(std::pmr::memory_resource*, const BoundPlan& plan,
@@ -261,7 +264,8 @@ class GroupState {
   bool PackDistinct(const GroupState& source, std::span<const uint32_t> rows,
                     std::pmr::vector<uint64_t>& tuples);
   void CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_width);
-  void CountPrefixes(const GroupState& distinct, size_t begin);
+  void CountPrefixes(const GroupState& distinct, size_t begin, size_t end);
+  uint32_t PartitionHash(std::span<const int64_t> keys, std::span<const uint8_t> valid) const;
   bool AccumulateNarrowSum(std::span<const Column>, uint64_t begin, uint64_t count, bool filtered);
   void ExpandOrderedSums();
   void PruneOrderedRange(size_t begin, const SumFilter&);
@@ -292,7 +296,19 @@ class GroupState {
   bool MapBytePairs(std::span<const Column>, uint64_t begin, uint64_t count, Selection);
 #endif
   using Buckets = std::pmr::vector<std::pmr::vector<uint32_t>>;
-  void Partition(std::size_t begin, std::size_t count, Buckets&, size_t prefix = 0) const;
+  // Rows whose first `prefix` keys agree go to one bucket, unless the hash of
+  // those keys is in `heavy`: then all of their keys decide.
+  void Partition(std::size_t begin, std::size_t count, Buckets&, size_t prefix = 0,
+                 std::span<const uint32_t> heavy = {}) const;
+  // Hashes of the first `prefix` keys, for `samples` rows at even distances.
+  void SamplePrefixes(size_t prefix, size_t samples, std::pmr::vector<uint32_t>& hashes) const;
+  size_t PackedRows() const {
+#if defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
+    return 0;
+#else
+    return packed_rows_.size();
+#endif
+  }
   static const Schema& SpillSchema(const BoundPlan&);
   size_t SpillExtent() const;
   Batch EncodePartials(const std::shared_ptr<QueryBudget>&, const Schema& frame_schema, size_t& position, size_t max_rows,
