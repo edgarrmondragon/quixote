@@ -296,17 +296,26 @@ required.
 | TPC-H Q16, SF 10 | 50–80 → 50–58 ms | 48 → 47 ms | 108 → 38 ms |
 | TPC-H Q16, SF 100 | 128–159 → 129–139 ms | 156 → 151 ms | |
 
-On the published ClickBench files, whose columns allow nulls, the same queries at
-64 threads stayed within 2%, and `URL`s by `RegionID` took 5% less. At 32 threads
+On the published ClickBench files, whose columns allow nulls, `URL`s by `RegionID`
+took 5% less at 64 threads, and the other queries stayed within 2%. At 32 threads
 the 43 ClickBench queries went from 10,321 to 10,327 ms and the 22 TPC-H SQL
 queries at SF 10 from 1,746 to 1,750 ms, as sums of medians over three alternating
 rounds, with every answer checked.
 
-Q13 at 64 threads takes 5% longer, and 5 to 8% in earlier rounds. It has 10.7
-million pairs with 6.0 million keys, and no key is large. The old plan merged by
-key, so its counts were final. The partitions split by key and value, so nearly
-all pairs go through a second grouping. In return no pair is held twice. At 8 and
-32 threads that saves more than the second grouping costs.
+Q10, Q11 and Q13 ran again on `8d82b4bf`, nine times each. Q10 and Q11 gained the
+same. Q13 is the query that gets slower:
+
+| Q13 | 64 threads | 32 threads |
+| --- | ---: | ---: |
+| Required columns | 276 → 287 ms | 442 → 337 ms |
+| Nullable columns | 275 → 289 ms | 316 → 330 ms |
+
+It has 10.7 million pairs with 6.0 million keys, and no key is large. For required
+columns the old plan merged by key, so its counts were final. The partitions split
+by key and value, so nearly all pairs go through a second grouping. In return no
+pair is held twice, and with 8 or 32 threads that saves more than the second
+grouping costs. For nullable columns the second grouping was there before. It
+counted rows then, and now it adds up a number for each.
 
 Memory. The smallest limit without a spill directory was compared for about 260
 random queries. In sum it fell by 21%. A count of distinct texts by a required
