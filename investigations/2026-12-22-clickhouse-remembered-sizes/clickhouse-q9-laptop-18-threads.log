@@ -1,0 +1,391 @@
+18:00:03.987300 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.14 GiB)
+18:00:03.987334 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.987353 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.987364 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.987381 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.987532 <Trace> Aggregator: Adjusting memory limit before external aggregation with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.987547 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989160 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989170 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989393 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989398 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989551 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989555 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989689 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989693 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989803 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.989807 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.990707 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.990896 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.991090 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.991271 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.991442 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.991541 <Trace> Aggregator: Adjusting memory limit before external aggregation with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.991548 <Trace> SortingStep: Adjusting memory limit before external sort with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993402 <Trace> JoinSettings: Adjusting memory limit before external join with 57.57 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993405 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993447 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993449 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993513 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993516 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993603 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993609 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993764 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.13 GiB)
+18:00:03.993769 <Trace> JoinSettings: Adjusting memory limit before external join with 57.56 GiB (ratio: 0.500, available system memory: 115.12 GiB)
+18:00:04.197891 <Debug> SpillingHashJoin: All blocks fit in memory (75815664 bytes, 1087982 rows), promoting HashJoin
+18:00:04.242613 <Debug> MemoryTracker: (total) current memory usage: 1.00 GiB.
+18:00:04.322520 <Debug> MemoryTracker: Query current memory usage: 1.00 GiB.
+18:00:04.515380 <Debug> SpillingHashJoin: All blocks fit in memory (1196743968 bytes, 16299996 rows), promoting HashJoin
+18:00:04.538395 <Debug> MemoryTracker: (total) current memory usage: 2.00 GiB.
+18:00:04.589667 <Debug> MemoryTracker: (total) current memory usage: 3.00 GiB.
+18:00:04.636172 <Debug> MemoryTracker: Query current memory usage: 3.00 GiB.
+18:00:04.646994 <Debug> MemoryTracker: (total) current memory usage: 4.00 GiB.
+18:00:04.730479 <Debug> MemoryTracker: Query current memory usage: 4.00 GiB.
+18:00:04.756766 <Debug> MemoryTracker: (total) current memory usage: 6.01 GiB.
+18:00:04.765346 <Debug> MemoryTracker: Query current memory usage: 5.01 GiB.
+18:00:04.783434 <Debug> MemoryTracker: (total) current memory usage: 7.01 GiB.
+18:00:04.797646 <Debug> MemoryTracker: Query current memory usage: 6.01 GiB.
+18:00:04.800309 <Debug> MemoryTracker: (total) current memory usage: 8.01 GiB.
+18:00:04.947454 <Debug> MemoryTracker: Query current memory usage: 7.01 GiB.
+18:00:04.956025 <Debug> MemoryTracker: (total) current memory usage: 9.03 GiB.
+18:00:04.976416 <Debug> MemoryTracker: Query current memory usage: 8.02 GiB.
+18:00:04.985249 <Debug> MemoryTracker: (total) current memory usage: 10.02 GiB.
+18:00:04.996754 <Debug> MemoryTracker: (total) current memory usage: 11.01 GiB.
+18:00:05.001128 <Debug> MemoryTracker: Query current memory usage: 9.00 GiB.
+18:00:05.016323 <Debug> MemoryTracker: (total) current memory usage: 12.03 GiB.
+18:00:05.025363 <Debug> MemoryTracker: Query current memory usage: 10.00 GiB.
+18:00:05.047549 <Debug> MemoryTracker: (total) current memory usage: 13.01 GiB.
+18:00:05.346306 <Debug> SpillingHashJoin: All blocks fit in memory (10390811392 bytes, 150000000 rows), promoting HashJoin
+18:00:05.390958 <Debug> MemoryTracker: Query current memory usage: 11.00 GiB.
+18:00:05.734937 <Debug> MemoryTracker: Query current memory usage: 12.00 GiB.
+18:00:06.149539 <Debug> MemoryTracker: Query current memory usage: 13.00 GiB.
+18:00:06.407414 <Debug> MemoryTracker: (total) current memory usage: 15.00 GiB.
+18:00:06.713491 <Debug> MemoryTracker: Query current memory usage: 14.00 GiB.
+18:00:06.881929 <Debug> MemoryTracker: (total) current memory usage: 16.00 GiB.
+18:00:07.045859 <Debug> MemoryTracker: Query current memory usage: 15.00 GiB.
+18:00:07.306943 <Debug> MemoryTracker: (total) current memory usage: 17.00 GiB.
+18:00:07.637241 <Debug> MemoryTracker: Query current memory usage: 16.00 GiB.
+18:00:07.803834 <Debug> MemoryTracker: (total) current memory usage: 18.00 GiB.
+18:00:08.178394 <Debug> MemoryTracker: Query current memory usage: 17.04 GiB.
+18:00:08.218043 <Debug> MemoryTracker: (total) current memory usage: 19.00 GiB.
+18:00:08.543018 <Debug> MemoryTracker: (total) current memory usage: 20.00 GiB.
+18:00:09.616275 <Debug> SpillingHashJoin: All blocks fit in memory (8294408592 bytes, 1000000 rows), promoting HashJoin
+18:00:09.616802 <Debug> SpillingHashJoin: All blocks fit in memory (1049644 bytes, 25 rows), promoting HashJoin
+18:00:11.431588 <Trace> HashTablesStatistics: Statistics updated for key=16688670668482683643: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+==== run 1 took 7.460 s
+18:00:11.448015 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448053 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448083 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448103 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448125 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448275 <Trace> Aggregator: Adjusting memory limit before external aggregation with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.448289 <Trace> SortingStep: Adjusting memory limit before external sort with 56.60 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.449929 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.449938 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450130 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450135 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450323 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450329 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450507 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450513 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.450698 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.450703 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.451991 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452223 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452447 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452662 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452853 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452981 <Trace> Aggregator: Adjusting memory limit before external aggregation with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.452990 <Trace> SortingStep: Adjusting memory limit before external sort with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.454057 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:00:11.454083 <Trace> HashTablesStatistics: An entry for key=3212815639352748761 found in cache: ht_size=16299996
+18:00:11.454096 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:00:11.454107 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:00:11.454274 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:00:11.454289 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:00:11.454332 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:00:11.455007 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.455011 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.19 GiB)
+18:00:11.455085 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455088 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:00:11.455091 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455144 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:00:11.455160 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455162 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:00:11.455164 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455197 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455202 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455371 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455373 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:00:11.455375 <Trace> JoinSettings: Adjusting memory limit before external join with 56.59 GiB (ratio: 0.500, available system memory: 113.18 GiB)
+18:00:11.455519 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:00:11.567188 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:00:11.587739 <Debug> MemoryTracker: Query current memory usage: 1.01 GiB.
+18:00:11.589411 <Debug> MemoryTracker: Query current memory usage: 2.01 GiB.
+18:00:11.591483 <Debug> MemoryTracker: Query current memory usage: 3.01 GiB.
+18:00:11.591941 <Debug> MemoryTracker: (total) current memory usage: 21.02 GiB.
+18:00:11.593492 <Debug> MemoryTracker: Query current memory usage: 4.01 GiB.
+18:00:11.593766 <Debug> MemoryTracker: (total) current memory usage: 22.02 GiB.
+18:00:11.595415 <Debug> MemoryTracker: Query current memory usage: 5.02 GiB.
+18:00:11.595899 <Debug> MemoryTracker: (total) current memory usage: 23.02 GiB.
+18:00:11.597610 <Debug> MemoryTracker: Query current memory usage: 6.02 GiB.
+18:00:11.598350 <Debug> MemoryTracker: (total) current memory usage: 24.02 GiB.
+18:00:11.602487 <Debug> MemoryTracker: Query current memory usage: 7.02 GiB.
+18:00:11.605254 <Debug> MemoryTracker: (total) current memory usage: 25.02 GiB.
+18:00:11.618509 <Debug> MemoryTracker: Query current memory usage: 8.02 GiB.
+18:00:11.762663 <Debug> MemoryTracker: Query current memory usage: 9.00 GiB.
+18:00:12.108084 <Debug> SpillingHashJoin: All blocks fit in memory (10390803200 bytes, 150000000 rows), promoting HashJoin
+18:00:12.147646 <Debug> MemoryTracker: Query current memory usage: 10.00 GiB.
+18:00:12.193761 <Debug> MemoryTracker: Query current memory usage: 11.00 GiB.
+18:00:12.250775 <Debug> MemoryTracker: Query current memory usage: 12.00 GiB.
+18:00:12.304500 <Debug> MemoryTracker: Query current memory usage: 13.00 GiB.
+18:00:12.396549 <Debug> MemoryTracker: Query current memory usage: 14.00 GiB.
+18:00:12.423108 <Debug> MemoryTracker: Query current memory usage: 15.00 GiB.
+18:00:12.466457 <Debug> MemoryTracker: Query current memory usage: 16.01 GiB.
+18:00:12.569834 <Debug> MemoryTracker: Query current memory usage: 17.00 GiB.
+18:00:12.634695 <Debug> MemoryTracker: Query current memory usage: 18.01 GiB.
+18:00:12.697864 <Debug> MemoryTracker: Query current memory usage: 19.00 GiB.
+18:00:12.857719 <Debug> MemoryTracker: Query current memory usage: 20.00 GiB.
+18:00:12.924150 <Debug> MemoryTracker: (total) current memory usage: 26.00 GiB.
+18:00:12.973496 <Debug> MemoryTracker: Query current memory usage: 21.04 GiB.
+18:00:12.988093 <Debug> MemoryTracker: (total) current memory usage: 27.02 GiB.
+18:00:13.009392 <Debug> MemoryTracker: Query current memory usage: 22.12 GiB.
+18:00:13.034488 <Debug> MemoryTracker: (total) current memory usage: 28.02 GiB.
+18:00:13.058472 <Debug> MemoryTracker: Query current memory usage: 23.02 GiB.
+18:00:13.109075 <Debug> MemoryTracker: (total) current memory usage: 29.05 GiB.
+18:00:13.158129 <Debug> MemoryTracker: Query current memory usage: 24.02 GiB.
+18:00:13.178690 <Debug> MemoryTracker: (total) current memory usage: 30.01 GiB.
+18:00:13.191187 <Debug> MemoryTracker: Query current memory usage: 25.02 GiB.
+18:00:13.202998 <Debug> MemoryTracker: (total) current memory usage: 31.00 GiB.
+18:00:13.227746 <Debug> MemoryTracker: Query current memory usage: 26.01 GiB.
+18:00:13.240745 <Debug> MemoryTracker: (total) current memory usage: 32.02 GiB.
+18:00:13.264469 <Debug> MemoryTracker: Query current memory usage: 27.02 GiB.
+18:00:13.369968 <Debug> MemoryTracker: (total) current memory usage: 35.00 GiB.
+18:00:13.444901 <Debug> MemoryTracker: Query current memory usage: 28.00 GiB.
+18:00:13.628306 <Debug> MemoryTracker: Query current memory usage: 29.00 GiB.
+18:00:13.819357 <Debug> MemoryTracker: Query current memory usage: 30.00 GiB.
+18:00:13.913025 <Debug> MemoryTracker: (total) current memory usage: 36.00 GiB.
+18:00:14.004578 <Debug> MemoryTracker: Query current memory usage: 31.00 GiB.
+18:00:14.096011 <Debug> MemoryTracker: (total) current memory usage: 37.00 GiB.
+18:00:14.195715 <Debug> MemoryTracker: Query current memory usage: 32.00 GiB.
+18:00:14.276615 <Debug> MemoryTracker: (total) current memory usage: 38.00 GiB.
+18:00:14.401905 <Debug> MemoryTracker: Query current memory usage: 33.00 GiB.
+18:00:14.442781 <Debug> MemoryTracker: (total) current memory usage: 39.00 GiB.
+18:00:14.513082 <Debug> MemoryTracker: Query current memory usage: 34.01 GiB.
+18:00:14.593929 <Debug> MemoryTracker: (total) current memory usage: 40.10 GiB.
+18:00:14.732569 <Debug> MemoryTracker: (total) current memory usage: 41.01 GiB.
+18:00:14.744968 <Debug> MemoryTracker: Query current memory usage: 36.04 GiB.
+18:00:14.921011 <Debug> MemoryTracker: (total) current memory usage: 42.00 GiB.
+18:00:15.013960 <Debug> MemoryTracker: Query current memory usage: 38.00 GiB.
+18:00:15.069867 <Debug> SpillingHashJoin: Memory spill threshold reached, switching to GraceHashJoin: HashJoin holds 30383709792 bytes in 79103300 rows
+18:00:15.069898 <Trace> HashJoin: (grace0) Join hash table type: keys128
+18:00:15.069932 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp78df80a1-faea-4acd-b7f6-56f58b1bed41'
+18:00:15.072660 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp42dcfe51-edac-4093-8100-939066f8631a'
+18:00:15.072733 <Trace> GraceHashJoin: Initialize 1 bucket
+18:00:15.072736 <Trace> GraceHashJoin: Joining file bucket 0
+18:00:15.645753 <Debug> MemoryTracker: (total) current memory usage: 43.08 GiB.
+18:00:21.366883 <Debug> MemoryTracker: Query current memory usage: 39.06 GiB.
+18:00:34.210675 <Trace> GraceHashJoin: Memory overflow at 28.30 GiB in 79103569 rows (spill threshold 56.59 GiB, max_bytes_in_join 0.00 B, max_rows_in_join 0)
+18:00:34.210688 <Trace> GraceHashJoin: Rehashing from 1 to 2
+18:00:34.210699 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmpb4b8aaa7-a475-4516-9500-29df556efa0e'
+18:00:34.210849 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp2a9a9463-dacb-404d-9cea-c09589167fa1'
+18:00:34.210897 <Trace> HashJoin: (grace0) Join data is being released, 30383940816 bytes and 79103569 rows in hash table
+18:00:52.904206 <Debug> MemoryTracker: Query current memory usage: 40.04 GiB.
+18:00:53.026580 <Debug> MemoryTracker: Query current memory usage: 41.34 GiB.
+18:00:53.153766 <Trace> HashJoin: (grace0) Join hash table type: keys128
+18:00:53.637499 <Debug> MemoryTracker: (total) current memory usage: 50.07 GiB.
+18:00:56.382878 <Debug> MemoryTracker: Query current memory usage: 42.05 GiB.
+18:01:01.256845 <Debug> MemoryTracker: Query current memory usage: 43.05 GiB.
+18:01:01.471175 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.479869 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.480003 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.480088 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.488271 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.489508 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.497440 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.497501 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.505404 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.511985 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.517878 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.524648 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.532514 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.544593 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.553593 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:01.559845 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:01:12.380859 <Trace> HashJoin: (grace0) Join data is built, 20.92 GiB and 39988027 rows in hash table
+18:01:12.381306 <Debug> SpillingHashJoin: All blocks fit in memory (5164 bytes, 25 rows), promoting HashJoin
+18:01:12.469359 <Debug> SpillingHashJoin: All blocks fit in memory (75815920 bytes, 1087982 rows), promoting HashJoin
+18:01:12.755830 <Debug> SpillingHashJoin: All blocks fit in memory (683581344 bytes, 1000000 rows), promoting HashJoin
+18:01:12.839281 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839281 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839287 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839288 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839309 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839689 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839689 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839689 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839689 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839709 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839717 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839775 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839775 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839775 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839826 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.839898 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.840452 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.840487 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:12.987806 <Trace> HashJoin: (grace1) Join hash table type: keys128
+18:01:12.992176 <Trace> GraceHashJoin: Joining file bucket 1
+18:01:44.570362 <Trace> HashJoin: (grace1) Join data is built, 20.05 GiB and 39987516 rows in hash table
+18:01:44.570372 <Trace> GraceHashJoin: Loaded bucket 1 with 39987516(/300017944) rows, 20.05 GiB
+18:01:44.730362 <Trace> GraceHashJoin: Finished loading all 2 buckets
+18:01:44.734461 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+==== run 2 took 93.428 s
+18:01:44.876929 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.876950 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.876970 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.876983 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.876995 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.877135 <Trace> Aggregator: Adjusting memory limit before external aggregation with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.877145 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.878732 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.878736 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.878819 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.878822 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.878914 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.878917 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.878992 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.878995 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.879082 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.879084 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.880176 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.880391 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.880607 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.880802 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.47 GiB)
+18:01:44.880974 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.881076 <Trace> Aggregator: Adjusting memory limit before external aggregation with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.881084 <Trace> SortingStep: Adjusting memory limit before external sort with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.882062 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:01:44.882085 <Trace> HashTablesStatistics: An entry for key=3212815639352748761 found in cache: ht_size=16299996
+18:01:44.882097 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:01:44.882106 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:01:44.882234 <Trace> HashTablesStatistics: An entry for key=7347640767679360079 found in cache: ht_size=1000000
+18:01:44.882249 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:01:44.882262 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:01:44.882299 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:01:44.882902 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.882904 <Trace> HashTablesStatistics: An entry for key=7347640767679360079 found in cache: ht_size=1000000
+18:01:44.882907 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.882917 <Trace> HashTablesStatistics: An entry for key=3701461699198831296 found in cache: matches=13804892
+18:01:44.882963 <Trace> HashTablesStatistics: An entry for key=7347640767679360079 found in cache: ht_size=1000000
+18:01:44.882977 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.882979 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:01:44.882981 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883021 <Trace> HashTablesStatistics: An entry for key=7655762045561829564 found in cache: ht_size=1087982
+18:01:44.883033 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883035 <Trace> HashTablesStatistics: An entry for key=13920166591367730463 found in cache: ht_size=25
+18:01:44.883037 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883046 <Trace> HashTablesStatistics: An entry for key=3543219951149116646 found in cache: matches=4351928
+18:01:44.883072 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883075 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883148 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883150 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:01:44.883152 <Trace> JoinSettings: Adjusting memory limit before external join with 46.23 GiB (ratio: 0.500, available system memory: 92.46 GiB)
+18:01:44.883163 <Trace> HashTablesStatistics: An entry for key=684537665946884238 found in cache: matches=32636547
+18:01:44.883208 <Trace> HashTablesStatistics: An entry for key=9736657173810269291 found in cache: ht_size=150000000
+18:01:44.994081 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:01:45.009831 <Debug> MemoryTracker: Query current memory usage: 1.00 GiB.
+18:01:45.011725 <Debug> MemoryTracker: Query current memory usage: 2.02 GiB.
+18:01:45.013833 <Debug> MemoryTracker: Query current memory usage: 3.02 GiB.
+18:01:45.016276 <Debug> MemoryTracker: Query current memory usage: 4.02 GiB.
+18:01:45.018835 <Debug> MemoryTracker: Query current memory usage: 5.02 GiB.
+18:01:45.027719 <Debug> MemoryTracker: Query current memory usage: 6.02 GiB.
+18:01:45.040091 <Debug> MemoryTracker: Query current memory usage: 7.02 GiB.
+18:01:45.053891 <Debug> MemoryTracker: Query current memory usage: 8.02 GiB.
+18:01:45.206196 <Debug> MemoryTracker: Query current memory usage: 9.00 GiB.
+18:01:45.525884 <Debug> SpillingHashJoin: All blocks fit in memory (10390811392 bytes, 150000000 rows), promoting HashJoin
+18:01:45.566708 <Debug> MemoryTracker: Query current memory usage: 10.00 GiB.
+18:01:45.620039 <Debug> MemoryTracker: Query current memory usage: 11.00 GiB.
+18:01:45.683149 <Debug> MemoryTracker: Query current memory usage: 12.00 GiB.
+18:01:45.740540 <Debug> MemoryTracker: Query current memory usage: 13.00 GiB.
+18:01:45.851064 <Debug> MemoryTracker: Query current memory usage: 14.00 GiB.
+18:01:45.895723 <Debug> MemoryTracker: Query current memory usage: 15.00 GiB.
+18:01:45.950908 <Debug> MemoryTracker: Query current memory usage: 16.00 GiB.
+18:01:46.060935 <Debug> MemoryTracker: Query current memory usage: 17.00 GiB.
+18:01:46.123430 <Debug> MemoryTracker: Query current memory usage: 18.05 GiB.
+18:01:46.219558 <Debug> MemoryTracker: Query current memory usage: 19.00 GiB.
+18:01:46.371643 <Debug> MemoryTracker: Query current memory usage: 20.00 GiB.
+18:01:46.489024 <Debug> MemoryTracker: Query current memory usage: 21.09 GiB.
+18:01:46.543376 <Debug> MemoryTracker: Query current memory usage: 22.02 GiB.
+18:01:46.606791 <Debug> MemoryTracker: Query current memory usage: 23.00 GiB.
+18:01:46.678317 <Debug> MemoryTracker: Query current memory usage: 24.00 GiB.
+18:01:46.715001 <Debug> MemoryTracker: Query current memory usage: 25.01 GiB.
+18:01:46.754963 <Debug> MemoryTracker: Query current memory usage: 26.02 GiB.
+18:01:46.818906 <Debug> MemoryTracker: Query current memory usage: 27.00 GiB.
+18:01:47.002422 <Debug> MemoryTracker: Query current memory usage: 28.00 GiB.
+18:01:47.189789 <Debug> MemoryTracker: Query current memory usage: 29.00 GiB.
+18:01:47.376679 <Debug> MemoryTracker: Query current memory usage: 30.00 GiB.
+18:01:47.564001 <Debug> MemoryTracker: Query current memory usage: 31.00 GiB.
+18:01:47.760568 <Debug> MemoryTracker: Query current memory usage: 32.00 GiB.
+18:01:47.965275 <Debug> MemoryTracker: Query current memory usage: 33.00 GiB.
+18:01:47.985731 <Debug> SpillingHashJoin: Memory spill threshold reached, switching to GraceHashJoin: HashJoin holds 24948767936 bytes in 77840945 rows
+18:01:47.985763 <Trace> HashJoin: (grace0) Join hash table type: keys128
+18:01:47.985789 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp49a96e31-31b9-4553-a6a4-dd60514c24ea'
+18:01:47.985928 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp6b4c614a-3da2-44bc-b9c4-67e88d510c32'
+18:01:47.985974 <Trace> GraceHashJoin: Initialize 1 bucket
+18:01:47.985976 <Trace> GraceHashJoin: Joining file bucket 0
+18:01:54.232573 <Debug> MemoryTracker: Query current memory usage: 36.14 GiB.
+18:02:02.831576 <Trace> GraceHashJoin: Memory overflow at 23.12 GiB in 77844082 rows (spill threshold 46.23 GiB, max_bytes_in_join 0.00 B, max_rows_in_join 0)
+18:02:02.831590 <Trace> GraceHashJoin: Rehashing from 1 to 2
+18:02:02.831596 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmpd08084b5-a551-498e-919d-253c6631b191'
+18:02:02.831724 <Trace> TemporaryFileOnLocalDisk: Creating temporary file 'tmp94ad6499-4e77-4910-8d2c-18588006f4f5'
+18:02:02.831765 <Trace> HashJoin: (grace0) Join data is being released, 24820958496 bytes and 77844082 rows in hash table
+18:02:18.022082 <Trace> HashJoin: (grace0) Join hash table type: keys128
+18:02:19.752751 <Debug> MemoryTracker: Query current memory usage: 37.11 GiB.
+18:02:22.615027 <Debug> MemoryTracker: Query current memory usage: 38.11 GiB.
+18:02:24.177826 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.177909 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.184813 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.190670 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.197292 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.202652 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.208684 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.208746 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.216935 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.228318 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.235168 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.235243 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.245244 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.250876 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.270508 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.284672 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:24.319391 <Trace> GraceHashJoin: mismatch buckets size. previous:1, current:2
+18:02:38.367298 <Trace> HashJoin: (grace0) Join data is built, 20.79 GiB and 39988027 rows in hash table
+18:02:38.367724 <Debug> SpillingHashJoin: All blocks fit in memory (5164 bytes, 25 rows), promoting HashJoin
+18:02:38.464021 <Debug> SpillingHashJoin: All blocks fit in memory (75815408 bytes, 1087982 rows), promoting HashJoin
+18:02:38.805328 <Debug> SpillingHashJoin: All blocks fit in memory (650027296 bytes, 1000000 rows), promoting HashJoin
+18:02:38.837767 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837767 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837775 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837781 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837815 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837822 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837868 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837868 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837868 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837869 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837874 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.837885 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.838446 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.838467 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.838549 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.839277 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.841819 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:38.844511 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+18:02:39.012849 <Trace> HashJoin: (grace1) Join hash table type: keys128
+18:02:39.018539 <Trace> GraceHashJoin: Joining file bucket 1
+18:03:12.626166 <Trace> HashJoin: (grace1) Join data is built, 20.05 GiB and 39987516 rows in hash table
+18:03:12.626181 <Trace> GraceHashJoin: Loaded bucket 1 with 39987516(/300017944) rows, 20.05 GiB
+18:03:12.765415 <Trace> GraceHashJoin: Finished loading all 2 buckets
+18:03:12.768799 <Trace> HashTablesStatistics: An entry for key=16688670668482683643 found in cache: sum_of_sizes=3150, median_size=175, sum_of_sizes_with_empty_string=0, adaptive_staging_repeat_dominated=false
+==== run 3 took 88.026 s

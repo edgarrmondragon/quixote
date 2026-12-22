@@ -1,0 +1,188 @@
+== before the first run
+Output: n_name, toYear(o_orderdate), sum(l_extendedprice * (1 − l_discount) − ps_supplycost * l_quantity)
+
+Sorting (Sorting for ORDER BY)
+│  Sort description: n_name ASC, toYear(o_orderdate) DESC
+└──Aggregating
+   │  Keys: n_name, toYear(o_orderdate)
+   │  Aggregates: sum(l_extendedprice * (1 − l_discount) − ps_supplycost * l_quantity)
+   │  Skip merging: 0
+   └──Join (JOIN FillRightFirst)
+      │  supplier ⋈ nation ⋈ lineitem ⋈ orders ⋈ partsupp ⋈ part
+      │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  Cost: estimated 5.00
+      │  Selectivity: estimated (NDV) 1
+      │  Output rows: estimated no stats
+      │  Left: rows estimated no stats
+      │  Right: rows estimated no stats
+      │  Join conditions: l_partkey = p_partkey
+      │  Input (left): l_partkey, l_extendedprice, l_discount, l_quantity, ps_supplycost, o_orderdate, n_name
+      │  Input (right): p_partkey
+      ├──Join (JOIN FillRightFirst)
+      │  │  supplier ⋈ nation ⋈ lineitem ⋈ orders ⋈ partsupp
+      │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  Cost: estimated 4.00
+      │  │  Selectivity: estimated (NDV) 1
+      │  │  Output rows: estimated no stats
+      │  │  Left: rows estimated no stats
+      │  │  Right: rows estimated no stats
+      │  │  Join conditions: l_suppkey = ps_suppkey AND l_partkey = ps_partkey
+      │  │  Input (left): l_suppkey, l_partkey, l_extendedprice, l_discount, l_quantity, o_orderdate, n_name
+      │  │  Input (right): ps_suppkey, ps_partkey, ps_supplycost
+      │  ├──Join (JOIN FillRightFirst)
+      │  │  │  supplier ⋈ nation ⋈ lineitem ⋈ orders
+      │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  Cost: estimated 3.00
+      │  │  │  Selectivity: estimated (NDV) 1
+      │  │  │  Output rows: estimated no stats
+      │  │  │  Left: rows estimated no stats
+      │  │  │  Right: rows estimated no stats
+      │  │  │  Join conditions: l_orderkey = o_orderkey
+      │  │  │  Input (left): l_orderkey, l_extendedprice, l_discount, l_quantity, l_partkey, l_suppkey, n_name
+      │  │  │  Input (right): o_orderkey, o_orderdate
+      │  │  ├──Join (JOIN FillRightFirst)
+      │  │  │  │  supplier ⋈ nation ⋈ lineitem
+      │  │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  │  Cost: estimated 2.00
+      │  │  │  │  Selectivity: estimated (NDV) 1
+      │  │  │  │  Output rows: estimated no stats
+      │  │  │  │  Left: rows estimated no stats
+      │  │  │  │  Right: rows estimated no stats
+      │  │  │  │  Join conditions: s_suppkey = l_suppkey
+      │  │  │  │  Input (left): s_suppkey, n_name
+      │  │  │  │  Input (right): l_suppkey, l_extendedprice, l_discount, l_quantity, l_partkey, l_orderkey
+      │  │  │  ├──Join (JOIN FillRightFirst)
+      │  │  │  │  │  supplier ⋈ nation
+      │  │  │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  │  │  Cost: estimated 1.00
+      │  │  │  │  │  Selectivity: estimated (NDV) 1
+      │  │  │  │  │  Output rows: estimated no stats
+      │  │  │  │  │  Left: rows estimated no stats
+      │  │  │  │  │  Right: rows estimated no stats
+      │  │  │  │  │  Join conditions: s_nationkey = n_nationkey
+      │  │  │  │  │  Input (left): s_nationkey, s_suppkey
+      │  │  │  │  │  Input (right): n_nationkey, n_name
+      │  │  │  │  ├──ReadFromFile
+      │  │  │  │  │     Output: s_suppkey, s_nationkey
+      │  │  │  │  │     Runtime filters: RF2(s_suppkey, ps_suppkey) AND RF5(s_suppkey, l_suppkey) AND RF6(s_nationkey, n_nationkey)
+      │  │  │  │  └──BuildRuntimeFilter (Build runtime join filter on n_nationkey)
+      │  │  │  │     │  Filter id: RF6
+      │  │  │  │     └──ReadFromFile
+      │  │  │  │           Output: n_nationkey, n_name
+      │  │  │  └──BuildRuntimeFilter (Build runtime join filter on l_suppkey)
+      │  │  │     │  Filter id: RF5
+      │  │  │     └──ReadFromFile
+      │  │  │           Output: l_orderkey, l_partkey, l_suppkey, l_quantity, l_extendedprice, l_discount
+      │  │  │           Runtime filters: RF1(l_partkey, p_partkey) AND RF3(l_partkey, ps_partkey) AND RF2(l_suppkey, ps_suppkey) AND RF4(l_orderkey, o_orderkey)
+      │  │  └──BuildRuntimeFilter (Build runtime join filter on o_orderkey)
+      │  │     │  Filter id: RF4
+      │  │     └──ReadFromFile
+      │  │           Output: o_orderkey, o_orderdate
+      │  └──BuildRuntimeFilter (Build runtime join filter on ps_partkey)
+      │     │  Filter id: RF3
+      │     └──BuildRuntimeFilter (Build runtime join filter on ps_suppkey)
+      │        │  Filter id: RF2
+      │        └──ReadFromFile
+      │              Output: ps_partkey, ps_suppkey, ps_supplycost
+      │              Runtime filters: RF1(ps_partkey, p_partkey)
+      └──BuildRuntimeFilter (Build runtime join filter on p_partkey)
+         │  Filter id: RF1
+         └──ReadFromFile
+               Output: p_name, p_partkey
+               Prewhere filter
+               Prewhere filter column:  p_name LIKE '%green%'
+== after the first run
+Output: n_name, toYear(o_orderdate), sum(l_extendedprice * (1 − l_discount) − ps_supplycost * l_quantity)
+
+Sorting (Sorting for ORDER BY)
+│  Sort description: n_name ASC, toYear(o_orderdate) DESC
+└──Aggregating
+   │  Keys: n_name, toYear(o_orderdate)
+   │  Aggregates: sum(l_extendedprice * (1 − l_discount) − ps_supplycost * l_quantity)
+   │  Skip merging: 0
+   └──Join (JOIN FillRightFirst)
+      │  supplier ⋈ partsupp[cache~16299996] ⋈ part[cache~1087982] ⋈ nation[cache~25] ⋈ lineitem ⋈ orders[cache~150000000]
+      │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  Cost: estimated 3.07
+      │  Selectivity: estimated (NDV) 6.667e-09
+      │  Output rows: estimated no stats
+      │  Left: rows estimated no stats
+      │  Right: rows estimated 150.00 million
+      │  Join conditions: l_orderkey = o_orderkey
+      │  Input (left): l_orderkey, l_extendedprice, l_discount, l_quantity, ps_supplycost, n_name
+      │  Input (right): o_orderkey, o_orderdate
+      ├──Join (JOIN FillRightFirst)
+      │  │  supplier ⋈ partsupp[cache~16299996] ⋈ part[cache~1087982] ⋈ nation[cache~25] ⋈ lineitem
+      │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  Cost: estimated 2.07
+      │  │  Selectivity: estimated (NDV) 6.135e-08
+      │  │  Output rows: estimated no stats
+      │  │  Left: rows estimated no stats
+      │  │  Right: rows estimated no stats
+      │  │  Join conditions: p_partkey = l_partkey AND s_suppkey = l_suppkey
+      │  │  Input (left): p_partkey, s_suppkey, ps_supplycost, n_name
+      │  │  Input (right): l_partkey, l_suppkey, l_extendedprice, l_discount, l_quantity, l_orderkey
+      │  ├──Join (JOIN FillRightFirst)
+      │  │  │  supplier ⋈ partsupp[cache~16299996] ⋈ part[cache~1087982] ⋈ nation[cache~25]
+      │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  Cost: estimated 2.07
+      │  │  │  Selectivity: estimated (NDV) 0.04
+      │  │  │  Output rows: estimated no stats
+      │  │  │  Left: rows estimated no stats
+      │  │  │  Right: rows estimated 25.00
+      │  │  │  Join conditions: s_nationkey = n_nationkey
+      │  │  │  Input (left): s_nationkey, p_partkey, s_suppkey, ps_supplycost
+      │  │  │  Input (right): n_nationkey, n_name
+      │  │  ├──Join (JOIN FillRightFirst)
+      │  │  │  │  supplier ⋈ partsupp[cache~16299996] ⋈ part[cache~1087982]
+      │  │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  │  Cost: estimated 1.07
+      │  │  │  │  Selectivity: estimated (NDV) 6.135e-08
+      │  │  │  │  Output rows: estimated no stats
+      │  │  │  │  Left: rows estimated no stats
+      │  │  │  │  Right: rows estimated 1.09 million
+      │  │  │  │  Join conditions: ps_partkey = p_partkey
+      │  │  │  │  Input (left): ps_partkey, s_suppkey, s_nationkey, ps_supplycost
+      │  │  │  │  Input (right): p_partkey
+      │  │  │  ├──Join (JOIN FillRightFirst)
+      │  │  │  │  │  supplier ⋈ partsupp[cache~16299996]
+      │  │  │  │  │  Type: inner | Strictness: all | Algorithm: SpillingHashJoin(HashJoin)
+      │  │  │  │  │  Cost: estimated 1.00
+      │  │  │  │  │  Selectivity: estimated (NDV) 6.135e-08
+      │  │  │  │  │  Output rows: estimated no stats
+      │  │  │  │  │  Left: rows estimated no stats
+      │  │  │  │  │  Right: rows estimated 16.30 million
+      │  │  │  │  │  Join conditions: s_suppkey = ps_suppkey
+      │  │  │  │  │  Input (left): s_suppkey, s_nationkey
+      │  │  │  │  │  Input (right): ps_suppkey, ps_supplycost, ps_partkey
+      │  │  │  │  ├──ReadFromFile
+      │  │  │  │  │     Output: s_suppkey, s_nationkey
+      │  │  │  │  │     Runtime filters: RF4(s_nationkey, n_nationkey) AND RF3(s_suppkey, l_suppkey) AND RF6(s_suppkey, ps_suppkey)
+      │  │  │  │  └──BuildRuntimeFilter (Build runtime join filter on ps_suppkey)
+      │  │  │  │     │  Filter id: RF6
+      │  │  │  │     └──ReadFromFile
+      │  │  │  │           Output: ps_partkey, ps_suppkey, ps_supplycost
+      │  │  │  │           Runtime filters: RF3(ps_suppkey, l_suppkey) AND RF2(ps_partkey, l_partkey) AND RF5(ps_partkey, p_partkey)
+      │  │  │  └──BuildRuntimeFilter (Build runtime join filter on p_partkey)
+      │  │  │     │  Filter id: RF5
+      │  │  │     └──ReadFromFile
+      │  │  │           Output: p_partkey, p_name
+      │  │  │           Prewhere filter
+      │  │  │           Prewhere filter column:  p_name LIKE '%green%'
+      │  │  │           Runtime filters: RF2(p_partkey, l_partkey)
+      │  │  └──BuildRuntimeFilter (Build runtime join filter on n_nationkey)
+      │  │     │  Filter id: RF4
+      │  │     └──ReadFromFile
+      │  │           Output: n_nationkey, n_name
+      │  └──BuildRuntimeFilter (Build runtime join filter on l_suppkey)
+      │     │  Filter id: RF3
+      │     └──BuildRuntimeFilter (Build runtime join filter on l_partkey)
+      │        │  Filter id: RF2
+      │        └──ReadFromFile
+      │              Output: l_orderkey, l_partkey, l_suppkey, l_quantity, l_extendedprice, l_discount
+      │              Runtime filters: RF1(l_orderkey, o_orderkey)
+      └──BuildRuntimeFilter (Build runtime join filter on o_orderkey)
+         │  Filter id: RF1
+         └──ReadFromFile
+               Output: o_orderkey, o_orderdate
+ 

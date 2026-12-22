@@ -1,0 +1,10 @@
+Q9 one session, defaults       [5979, 6545, 7212, 7242]
+Q9 one session, no kept sizes  [6040, 5009, 4854, 4848]
+Q9 a fresh process each time   ['[5931]', '[6018]', '[6531]']
+Q2 one session, defaults       [1173, 427, 433, 464]
+Q2 one session, no kept sizes  [1189, 857, 855, 940]
+Q2 a fresh process each time   ['[1203]', '[1191]', '[1206]']
+Q17 one session, defaults       [3390, 2238, 2181, 2255]
+Q17 one session, no kept sizes  [3375, 3100, 3043, 3145]
+Q17 a fresh process each time   ['[3359]', '[3480]', '[3428]']
+chdb done

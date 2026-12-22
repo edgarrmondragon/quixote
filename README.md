@@ -45,11 +45,12 @@ files. `v2` are the same rows, rewritten by DuckDB with Parquet V2 encodings
 
 | Directory | What it holds |
 | --- | --- |
-| `*/ryzen-ai-9-hx-370/2026-12-22-duckdb-2.0.1/` | DuckDB 2.0.1 with `parquet_metadata_cache = true` on the mini-PC at 12 and 8 threads: TPC-H SF 1, 10 and 100, and ClickBench, on both sets of files. It read next to nothing from disk and did not spill. |
+| `*/ryzen-ai-9-hx-370/2026-12-22-duckdb-2.0.1/` | DuckDB 2.0.1 with `parquet_metadata_cache = true` on the mini-PC at 12 and 8 threads: TPC-H SF 1, 10 and 100, and ClickBench, on both sets of files. No run read more than 1.4 GB from disk, and none spilled. |
 
 `investigations/` holds measurements that answer a question, with a README of
 their own. The first is `2026-12-22-how-we-measure/`: what moves these numbers
-besides the engine.
+besides the engine. `2026-12-22-clickhouse-remembered-sizes/`
+shows why an engine that learns from earlier runs can be slower the second time.
 
 `sweep/` and `rerun/` are history, not publishable results. They were
 recorded before the suite measured what other processes used during a run and

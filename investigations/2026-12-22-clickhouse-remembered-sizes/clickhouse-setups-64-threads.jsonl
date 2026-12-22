@@ -1,0 +1,58 @@
+{"q": 2, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [903.0, 745.0, 733.0, 758.0]}
+{"q": 2, "setup": "no spill", "data": "v1", "threads": 64, "ms": [861.0, 296.0, 290.0, 317.0]}
+{"q": 2, "setup": "defaults", "data": "v1", "threads": 64, "ms": [887.0, 298.0, 297.0, 318.0]}
+{"q": 3, "setup": "defaults", "data": "v1", "threads": 64, "ms": [1949.0, 1275.0, 1238.0, 1290.0]}
+{"q": 3, "setup": "no spill", "data": "v1", "threads": 64, "ms": [1896.0, 1274.0, 1234.0, 1248.0]}
+{"q": 3, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [1937.0, 1254.0, 1252.0, 1262.0]}
+{"q": 5, "setup": "defaults", "data": "v1", "threads": 64, "ms": [7566.0, 7315.0, 7242.0, 7224.0]}
+{"q": 5, "setup": "no spill", "data": "v1", "threads": 64, "ms": [7482.0, 7156.0, 7187.0, 7160.0]}
+{"q": 5, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [7474.0, 7187.0, 7155.0, 7206.0]}
+{"q": 7, "setup": "defaults", "data": "v1", "threads": 64, "ms": [1900.0, 1183.0, 1170.0, 1222.0]}
+{"q": 7, "setup": "no spill", "data": "v1", "threads": 64, "ms": [1873.0, 1173.0, 1177.0, 1231.0]}
+{"q": 7, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [1891.0, 1185.0, 1163.0, 1216.0]}
+{"q": 8, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [1540.0, 1066.0, 1044.0, 1077.0]}
+{"q": 8, "setup": "no spill", "data": "v1", "threads": 64, "ms": [1514.0, 1066.0, 1046.0, 1092.0]}
+{"q": 8, "setup": "defaults", "data": "v1", "threads": 64, "ms": [1553.0, 1073.0, 1055.0, 1098.0]}
+{"q": 9, "setup": "defaults", "data": "v1", "threads": 64, "ms": [4938.0, 5866.0, 6661.0, 6668.0]}
+{"q": 9, "setup": "no spill", "data": "v1", "threads": 64, "ms": [5042.0, 5821.0, 6557.0, 6555.0]}
+{"q": 9, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [4916.0, 4017.0000000000005, 4066.0, 4066.0]}
+{"q": 10, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [1593.0, 1152.0, 1175.0, 1181.0]}
+{"q": 10, "setup": "no spill", "data": "v1", "threads": 64, "ms": [1607.0, 1148.0, 1162.0, 1175.0]}
+{"q": 10, "setup": "defaults", "data": "v1", "threads": 64, "ms": [1634.0, 1151.0, 1137.0, 1175.0]}
+{"q": 11, "setup": "defaults", "data": "v1", "threads": 64, "ms": [828.0, 700.0, 667.0, 668.0]}
+{"q": 11, "setup": "no spill", "data": "v1", "threads": 64, "ms": [844.0, 697.0, 665.0, 662.0]}
+{"q": 11, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [859.0, 689.0, 670.0, 663.0]}
+{"q": 17, "setup": "defaults", "data": "v1", "threads": 64, "ms": [1826.0, 875.0, 770.0, 845.0]}
+{"q": 17, "setup": "no spill", "data": "v1", "threads": 64, "ms": [1812.0, 852.0, 781.0, 838.0]}
+{"q": 17, "setup": "no kept sizes", "data": "v1", "threads": 64, "ms": [1822.0, 1642.0, 1634.0, 1703.0]}
+{"q": 2, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [831.0, 686.0, 662.0, 697.0]}
+{"q": 2, "setup": "no spill", "data": "v2", "threads": 64, "ms": [830.0, 243.0, 223.0, 252.0]}
+{"q": 2, "setup": "defaults", "data": "v2", "threads": 64, "ms": [783.0, 234.0, 228.0, 256.0]}
+{"q": 3, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1668.0, 1034.0, 1008.9999999999999, 1081.0]}
+{"q": 3, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1690.0, 1048.0, 1022.9999999999999, 1047.0]}
+{"q": 3, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1708.0, 1037.0, 1032.0, 1028.0]}
+{"q": 5, "setup": "defaults", "data": "v2", "threads": 64, "ms": [7106.0, 6793.0, 6753.0, 6901.0]}
+{"q": 5, "setup": "no spill", "data": "v2", "threads": 64, "ms": [7227.0, 6751.0, 6764.0, 7024.0]}
+{"q": 5, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [7290.0, 6796.0, 6821.0, 6871.0]}
+{"q": 7, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1597.0, 894.0, 889.0, 944.0]}
+{"q": 7, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1605.0, 905.0, 884.0, 945.0]}
+{"q": 7, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1595.0, 906.0, 899.0, 949.0]}
+{"q": 8, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1171.0, 682.0, 664.0, 692.0]}
+{"q": 8, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1129.0, 673.0, 649.0, 684.0]}
+{"q": 8, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1143.0, 700.0, 668.0, 674.0]}
+{"q": 9, "setup": "defaults", "data": "v2", "threads": 64, "ms": [4551.0, 5381.0, 6204.0, 6227.0]}
+{"q": 9, "setup": "no spill", "data": "v2", "threads": 64, "ms": [4481.0, 5297.0, 6049.0, 6087.0]}
+{"q": 9, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [4599.0, 3603.0, 3584.0, 3661.0]}
+{"q": 10, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1430.0, 953.0, 967.0, 987.0]}
+{"q": 10, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1394.0, 925.0, 939.0, 964.0]}
+{"q": 10, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1433.0, 952.0, 946.0, 975.0]}
+{"q": 11, "setup": "defaults", "data": "v2", "threads": 64, "ms": [783.0, 670.0, 638.0, 639.0]}
+{"q": 11, "setup": "no spill", "data": "v2", "threads": 64, "ms": [785.0, 677.0, 644.0, 641.0]}
+{"q": 11, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [790.0, 669.0, 644.0, 638.0]}
+{"q": 17, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1519.0, 527.0, 485.0, 551.0]}
+{"q": 17, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1496.0, 514.0, 480.0, 540.0]}
+{"q": 17, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1497.0, 1329.0, 1325.0, 1394.0]}
+{"q": 18, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [1607.0, 1554.0, 1518.0, 1532.0]}
+{"q": 18, "setup": "no spill", "data": "v2", "threads": 64, "ms": [1626.0, 1525.0, 1541.0, 1548.0]}
+{"q": 18, "setup": "defaults", "data": "v2", "threads": 64, "ms": [1618.0, 1564.0, 1522.0, 1545.0]}
+{"q": 20, "setup": "no kept sizes", "data": "v2", "threads": 64, "ms": [706.0, 558.0, 540.0, 577.0]}
