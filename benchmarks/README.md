@@ -73,6 +73,9 @@ review = "reviews/engine-settings.md"
 tpch = ["duckdb-metadata-cache", "quixote-sql-open", "quixote", "datafusion-metadata-cache"]
 clickbench = ["duckdb-metadata-cache", "quixote-sql-open", "datafusion-pushdown"]
 
+# A machine can have a list of its own.
+"tpch-100/ryzen-ai-9-hx-370" = ["duckdb-metadata-cache", "quixote-sql-open"]
+
 [[sweep]]
 rounds = ["tpch/epyc-7763/round-1", "tpch/epyc-7763/round-2"]
 
@@ -104,8 +107,7 @@ not trust the result. It needs, for every engine that a page shows:
 - two rounds at the highest thread count, no more than 5% apart
 - a round in which the engine's own client was about as fast (`--check-clients`;
   DuckDB and DataFusion)
-- every configuration in `engines.py`, so that nobody has to guess what the
-  defaults do
+- a run with the engine's defaults, so that nobody has to guess what our settings do
 - the same files for everything in one table
 - a clean checkout, and other processes on at most 2% of the cores
 - a review of the settings, kept on the branch

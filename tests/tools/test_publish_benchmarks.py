@@ -100,7 +100,7 @@ def test_ratios_compare_the_same_files_and_small_differences_are_equal(data: Pat
     (lambda d: describe(d, ["v1-1", "busy"], ["v2-1", "v2-2"]), "other processes used"),
     (lambda d: describe(d, ["unchecked-1", "unchecked-2"], ["v2-1", "v2-2"]), "through its own client"),
     (lambda d: describe(d, ["v1-1", "v1-1"], ["v2-1", "v2-2"]), "same round twice"),
-    (lambda d: describe(d, ["v2-1", "v2-2"]), "duckdb was not measured"),
+    (lambda d: describe(d, ["v2-1", "v2-2"]), "has the defaults, duckdb"),
     (lambda d: (d / "review.md").unlink(), "review.md"),
 ])
 def test_a_sweep_that_cannot_be_checked_is_refused(data: Path, change, message: str):

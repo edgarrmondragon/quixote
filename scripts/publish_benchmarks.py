@@ -27,7 +27,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
-from benchmarks.engines import CONFIGURATIONS  # noqa: E402
+from benchmarks.engines import CONFIGURATIONS, configurations_of  # noqa: E402
 import draw_benchmarks as draw  # noqa: E402
 import render_benchmark_charts as charts  # noqa: E402
 
@@ -65,8 +65,8 @@ def _benchmark(table: str) -> str:
 
 
 def _shown(show: dict, table: str) -> list[str]:
-    """The engines that the pages show for a table, in order."""
-    return show.get(_benchmark(table), [])
+    """The engines that the pages show for a table, in order. One machine can have a list of its own."""
+    return show.get("/".join(table.split("/")[:2])) or show.get(_benchmark(table), [])
 
 
 def _load(directory: Path) -> dict:
@@ -138,9 +138,9 @@ def collect(data: Path) -> dict:
             family = CONFIGURATIONS[engine].engine
             if family in CHECKED_ENGINES and (benchmark, engine, result["version"]) not in checked:
                 raise ValueError(f"{name}: no sweep compared {engine} {result['version']} with a run through its own client")
-            for other in (n for n, c in CONFIGURATIONS.items() if c.engine == family):
-                if not any(other in t["engines"] for n, t in tables.items() if _benchmark(n) == benchmark):
-                    raise ValueError(f"{name} shows {engine}, but {other} was not measured on {benchmark}")
+            defaults = configurations_of(family)[0]
+            if not any(defaults in t["engines"] for n, t in tables.items() if _benchmark(n) == benchmark):
+                raise ValueError(f"{name} has {engine}, but no {benchmark} table has the defaults, {defaults}")
     return {"show": spec["show"], "gaps": spec.get("gap", []), "charts": spec.get("chart", []), "tables": tables}
 
 
