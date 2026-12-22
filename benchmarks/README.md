@@ -8,8 +8,8 @@ thread count. `engines.py` lists the configurations of the other engines, with
 their settings, what each keeps in memory between queries and a link to its
 documentation. One rule holds for all engines: defaults, unless another setting makes
 the engine faster over a whole suite, and never the result of an earlier query.
-Quixote follows it too, so a suite gives it the memory limits of a program that sets
-none. Unless `--engines` says otherwise, the suites run one configuration per engine.
+Quixote follows it too, so a suite gives it the memory limits and I/O threads of a
+program that sets none. Unless `--engines` says otherwise, the suites run one configuration per engine.
 A chart shows one configuration of an engine and names its settings. If a directory
 holds more, choose with `--exclude-engine`.
 
@@ -18,7 +18,8 @@ stable release that was out by then, and none changes until the sweep is complet
 
 If an engine cannot run a query, `suite.json` records the query and the error, and
 the suite goes on with the next engine. It ends with an error, and running it again
-tries only what is missing.
+tries only what is missing. A result that the suite would measure differently today is
+set aside as `*.failed.json`, at every thread count.
 
 Our scripts call an engine from Python, and such a call can slow it down. With
 `--check-clients` a suite also runs each query through the engine's own client,

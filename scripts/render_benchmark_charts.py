@@ -399,6 +399,14 @@ def _load_single_scaling(directory: Path, publication: bool = True,
             "commits": dict.fromkeys(totals, built), "records": records, "placements": placements}
 
 
+def _refuse_failed(suite: dict, excluded: set[str]) -> None:
+    """Without the point that failed, a line would end early or go straight across, and nobody would know."""
+    for run in suite.get("runs", []):
+        if run.get("status") == "failed" and run["engine"] not in excluded:
+            raise ValueError(f"{run['engine']} failed at {run['threads']} threads ({run.get('error')}); measure it again, "
+                             "or leave it out with --exclude-engine")
+
+
 def _name_engines(data: dict) -> dict:
     """Give each engine's results the engine's own name, and keep the settings for the caption.
 
@@ -481,6 +489,7 @@ def load_scaling(directory: Path, publication: bool = True,
     """
     excluded = set(exclude_engines or ())
     primary = _load_single_scaling(directory, publication=publication, exclude_engines=excluded)
+    _refuse_failed(primary["suite"], excluded)
     if baseline_dir is None:
         return _name_engines({k: v for k, v in primary.items() if k != "placements"})
 
@@ -500,6 +509,7 @@ def load_scaling(directory: Path, publication: bool = True,
             bdir, publication=publication, exclude_engines=set(totals) | excluded, allow_all_excluded=True
         )
         _check_compatible_baseline(primary["suite"], baseline["suite"], directory, bdir)
+        _refuse_failed(baseline["suite"], set(totals) | excluded)
         for engine, series in baseline["totals"].items():
             for threads in series:
                 b_cpus = baseline["placements"][threads]
@@ -756,6 +766,8 @@ def _query_memory_budget_label(data: dict, threads: int) -> str:
     if not present or any(limit is None for _, limit in present):
         return ""
     limits = [limit for _, limit in present]
+    if set(limits) == {"default"}:
+        return " (default query budget)"
     if len(set(limits)) == 1:
         return f" ({limits[0]}/query budget)"
     detail = ", ".join(f"{label} {limit}" for label, limit in present)
@@ -1179,6 +1191,7 @@ def load_clickbench(directory: Path, *, publication: bool = True,
     competitor engines from one or more verified same-host baseline sweeps."""
     excluded = set(exclude_engines or ())
     primary = _load_single_clickbench(directory, publication=publication, exclude_engines=excluded)
+    _refuse_failed(primary["suite"], excluded)
     if baseline_dir is None:
         return _name_engines({k: v for k, v in primary.items() if k != "placements"})
 
@@ -1198,6 +1211,7 @@ def load_clickbench(directory: Path, *, publication: bool = True,
             bdir, publication=publication, exclude_engines=set(totals) | excluded, allow_all_excluded=True
         )
         _check_compatible_clickbench_baseline(primary["suite"], baseline["suite"], directory, bdir)
+        _refuse_failed(baseline["suite"], set(totals) | excluded)
         for engine, series in baseline["totals"].items():
             for threads in series:
                 b_cpus = baseline["placements"][threads]

@@ -7,7 +7,8 @@ Usage:
     --data-dir build/tpch-data/sf0.1 --mode benchmark --runs 5 --threads 4 --build-dir build/dev
 
 For larger datasets, set --memory-limit and --query-memory-limit to suit the host.
-Peak MiB shows the largest working-memory charge among the reported runs.
+Peak MiB shows the largest working-memory charge among the reported runs, or with
+--one-runtime that of the untimed first run.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ class QuerySample:
     wall_ms: float
     cpu_ms: float
     peak_working_bytes: int
-    peak_reserved_bytes: int | None  # A profile does not state it.
+    peak_reserved_bytes: int
     peak_spilled_bytes: int
     total_spilled_bytes: int
 
@@ -233,7 +234,7 @@ def _make_audited_context(
 
 
 @contextlib.contextmanager
-def _session(opened: tuple[qe.Runtime, qe.Session] | None, *, cpu_threads: int, io_threads: int, memory_limit: str,
+def _session(opened: tuple[qe.Runtime, qe.Session] | None, *, cpu_threads: int, io_threads: str | int, memory_limit: str,
              query_memory_limit: str, spill_dir: Path | None, max_spill_bytes: str | int):
     """The runtime and session that the caller keeps open for all queries, or new ones for a single run."""
     if opened:
@@ -242,12 +243,12 @@ def _session(opened: tuple[qe.Runtime, qe.Session] | None, *, cpu_threads: int, 
     with (
         qe.Runtime(
             cpu_threads=cpu_threads,
-            io_threads=io_threads,
-            memory_limit=harness.memory_limit(memory_limit),
+            io_threads=harness.unless_default(io_threads),
+            memory_limit=harness.unless_default(memory_limit),
             spill_directory=spill_dir,
             max_spill_bytes=max_spill_bytes,
         ) as runtime,
-        qe.Session(runtime, query_memory_limit=harness.memory_limit(query_memory_limit)) as session,
+        qe.Session(runtime, query_memory_limit=harness.unless_default(query_memory_limit)) as session,
     ):
         yield runtime, session
 
@@ -277,8 +278,7 @@ def _sample(wall_ms: float, cpu_ms: float, runtime: qe.Runtime, profile: qe.Quer
             f"working_live={stats['working_live_bytes']}"
         )
     if profile:
-        return QuerySample(wall_ms, cpu_ms, profile.peak_working_bytes, None, profile.peak_spilled_bytes,
-                           profile.total_spilled_bytes)
+        stats = profile.to_dict()
     return QuerySample(wall_ms, cpu_ms, stats["peak_working_bytes"], stats["peak_reserved_bytes"],
                        stats["peak_spilled_bytes"], stats["total_spilled_bytes"])
 
@@ -310,7 +310,7 @@ def _execute_query(
             table = pa.table(result)
             cpu_ms = (time.process_time() - c0) * 1000.0
             wall_ms = (time.perf_counter() - t0) * 1000.0
-        query_profile = result.profile if opened else None
+        query_profile = result.profile
         del result
         return table, _sample(wall_ms, cpu_ms, runtime, query_profile)
 
@@ -347,7 +347,7 @@ def _execute_sql_query(
             table = pa.table(result)
             cpu_ms = (time.process_time() - c0) * 1000.0
             wall_ms = (time.perf_counter() - t0) * 1000.0
-        query_profile = result.profile if opened else None
+        query_profile = result.profile
         del result
         plan_text = query.explain()
         if "stream ->" in plan_text or "table ->" in plan_text:
@@ -525,7 +525,7 @@ def run_eval(
                 peak_working_bytes=max(s.peak_working_bytes for s in memory),
                 peak_spilled_bytes=max(s.peak_spilled_bytes for s in memory),
                 total_spilled_bytes=max(s.total_spilled_bytes for s in memory),
-                peak_reserved_bytes=max((s.peak_reserved_bytes for s in memory if s.peak_reserved_bytes), default=None),
+                peak_reserved_bytes=max(s.peak_reserved_bytes for s in memory),
                 duckdb_ms=duckdb_ms,
                 duckdb_threads=duckdb_threads,
                 ratio_vs_duckdb=ratio,
@@ -548,12 +548,14 @@ def run_eval(
             )
 
     turns = Turns.from_environment()
+    used: dict[str, int] = {}
     with contextlib.ExitStack() as stack:
         opened = None
         if one_runtime:
             opened = stack.enter_context(_session(None, cpu_threads=threads, io_threads=io_threads, memory_limit=memory_limit,
                                                   query_memory_limit=query_memory_limit, spill_dir=spill_dir,
                                                   max_spill_bytes=max_spill_bytes))
+            used = harness.limits(*opened)
             if frontend == "sql":
                 _register(opened[1], required_tables, tables_dir, verified_paths(required_tables), file_format=file_format,
                           open_scans=open_scans, primary_keys=primary_keys)
@@ -578,6 +580,7 @@ def run_eval(
         "profile": profile,
         "memory_limit": memory_limit,
         "query_memory_limit": query_memory_limit,
+        "limits": used,
         "spill_dir": str(spill_dir) if spill_dir is not None else None,
         "max_spill_bytes": max_spill_bytes,
         "threads": threads,
@@ -654,7 +657,7 @@ def main() -> None:
                              "(benchmark mode only)")
     parser.add_argument("--queries", type=str, default="", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--io-threads", type=int, default=2)
+    parser.add_argument("--io-threads", type=harness.io_threads, default=2, help="A number, or 'default'")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument(
         "--no-warmup",
@@ -705,6 +708,8 @@ def main() -> None:
     for q in report["queries"]:
         if q["status"] != "pass":
             print(f"{q['error']}\nQuery {q['query']} failed.", file=sys.stderr)
+    if not s["simd_ok"]:
+        print(f"SIMD audit: {s['simd_status']}", file=sys.stderr)
     if s["failed"] > 0 or not s["simd_ok"]:
         sys.exit(1)
     if args.require_all and s["passed"] != s["total"]:

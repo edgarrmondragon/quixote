@@ -48,8 +48,9 @@ CONFIGURATIONS = {
         link="https://duckdb.org/docs/2.0/configuration/overview.html",
     ),
     "datafusion": Configuration("datafusion", "DataFusion", keeps="up to 50 MB of footers, and statistics"),
-    # Two settings from its tuning guide. At 64 threads the larger cache helped TPC-H SF 100
-    # (42.5 s, from 47.6 s). Pushdown helped ClickBench (11.3 s, from 13.0 s) and not TPC-H.
+    # Two settings from its tuning guide, at 64 threads. The larger cache helped 55.0.0 on
+    # TPC-H SF 100 (42.5 s, from 47.6 s). Pushdown helps 56.0.0 on ClickBench (10.8 s, from
+    # 12.5 s), and did not help TPC-H.
     "datafusion-metadata-cache": Configuration(
         "datafusion",
         "DataFusion (metadata cache)",
@@ -69,8 +70,8 @@ CONFIGURATIONS = {
     #
     # It also remembers how large the hash tables of a join were, and orders the joins of
     # the next run accordingly. Over TPC-H SF 100 at 64 threads that makes 26.12.2 faster
-    # (30.1 s, from 31.5 s), so it stays on. chDB 4.5.1 contains 26.11.1, where Q9 took
-    # 7.2 s with the remembered sizes and 4.8 s without, so there it is off.
+    # (30.1 s, from 31.5 s), so clickhouse-local keeps it. chDB 4.5.1 contains 26.11.1,
+    # where it makes TPC-H slower: use chdb-fresh-plans there. ClickBench has no joins.
     "chdb": Configuration(
         "chdb",
         "chDB",

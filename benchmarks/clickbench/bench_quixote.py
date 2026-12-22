@@ -31,7 +31,7 @@ from benchmarks import file_reads, prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
 from benchmarks.tpch.cpus import Turns
-from benchmarks.tpch.harness import memory_limit as host_limit, naming_failure
+from benchmarks.tpch.harness import io_threads as io_threads_option, limits, naming_failure, unless_default
 
 
 @contextlib.contextmanager
@@ -39,23 +39,28 @@ def _session(
     hits_path: str | list[Path],
     *,
     cpu_threads: int,
-    io_threads: int,
+    io_threads: str | int,
     memory_limit: str,
     query_memory_limit: str,
     spill_dir: Path | None,
     max_spill_bytes: str | int,
     open_scans: bool,
 ):
-    """A runtime and a session with the table."""
+    """A runtime and a session with the table.
+
+    A runtime without a directory writes no temporary files. With one, a limit of 0 means none.
+    """
+    if max_spill_bytes == "none":
+        spill_dir, max_spill_bytes = None, 0
     with (
         qe.Runtime(
             cpu_threads=cpu_threads,
-            io_threads=io_threads,
-            memory_limit=host_limit(memory_limit),
+            io_threads=unless_default(io_threads),
+            memory_limit=unless_default(memory_limit),
             spill_directory=spill_dir,
             max_spill_bytes=max_spill_bytes,
         ) as runtime,
-        qe.Session(runtime, query_memory_limit=host_limit(query_memory_limit)) as session,
+        qe.Session(runtime, query_memory_limit=unless_default(query_memory_limit)) as session,
     ):
         # An opened scan has parsed its footers before the timer starts.
         session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
@@ -233,15 +238,18 @@ def run_benchmark(
                 }
 
         turns = Turns.from_environment()
+        used: dict[str, int] = {}
         with _session(hits, cpu_threads=threads, io_threads=io_threads, memory_limit=memory_limit,
                       query_memory_limit=query_memory_limit, spill_dir=active_spill, max_spill_bytes=max_spill_bytes,
                       open_scans=open_scans) if one_runtime else contextlib.nullcontext() as opened:
+            if opened:
+                used = limits(*opened)
             for qid in qids:
                 with turns.query(last=qid == qids[-1]) as turn, naming_failure(f"Q{qid:02d}"):
                     record = measure(qid)
                 records.append({**record, "turn": turn} if turn else record)
 
-    return harness.build_report(
+    return {**harness.build_report(
         engine="quixote-sql-vortex" if file_format == "vortex" else "quixote-sql-open" if open_scans else "quixote-sql",
         version=qe.__version__,
         data_dir=data_dir,
@@ -257,7 +265,7 @@ def run_benchmark(
             "open_scans": open_scans,
             "one_runtime": one_runtime,
         },
-    )
+    ), "limits": used}
 
 
 def main() -> None:
@@ -269,7 +277,7 @@ def main() -> None:
     parser.add_argument("--one-runtime", action="store_true",
                         help="Keep one runtime and one session with its table for all queries, as a program would")
     parser.add_argument("--threads", type=int, default=8)
-    parser.add_argument("--io-threads", type=int, default=4)
+    parser.add_argument("--io-threads", type=io_threads_option, default=4, help="A number, or 'default'")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument(
         "--no-warmup",
@@ -279,7 +287,7 @@ def main() -> None:
     parser.add_argument("--queries", help="Comma-separated query numbers or ranges, e.g. 0-10,20,28")
     parser.add_argument("--memory-limit", default="64GiB", help="A size, or 'default' for the limit of a program that sets none")
     parser.add_argument("--query-memory-limit", default="16GiB", help="As --memory-limit, for one query")
-    parser.add_argument("--max-spill-bytes", default="64GiB")
+    parser.add_argument("--max-spill-bytes", default="64GiB", help="A size, or 'none' to write no temporary files")
     parser.add_argument("--spill-dir", type=Path, help="Optional spill directory (default: temporary dir)")
     parser.add_argument("--allow-failures", action="store_true", help="Record failed queries instead of aborting")
     parser.add_argument("--require-all", action="store_true", help="Exit nonzero unless all selected queries pass")
