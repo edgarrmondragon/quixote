@@ -87,6 +87,23 @@ def test_deeply_nested_subqueries_are_planned(session, form):
     with_large_stack(lambda: session.sql(nest(form, 24)))
 
 
+# Each level uses the subquery inside it twice, so 24 levels ask for 2^24 of them.
+@pytest.mark.parametrize("level", [
+    "SELECT EXISTS ({sql}) AS a FROM x WHERE a",
+    "SELECT row_number() OVER w + rank() OVER w FROM x WINDOW w AS (PARTITION BY EXISTS ({sql}))",
+], ids=["alias", "window"])
+def test_repeated_subqueries_have_a_limit(session, level):
+    def nested(levels):
+        sql = "SELECT 1 FROM x"
+        for _ in range(levels):
+            sql = level.format(sql=sql)
+        return sql
+
+    assert session.sql(nested(6)).collect().num_rows == X.num_rows
+    with pytest.raises(ValueError, match="repeats its subqueries too often"):
+        with_large_stack(lambda: session.sql(nested(24)))
+
+
 @pytest.mark.parametrize("view", [
     "SELECT k FROM x WHERE EXISTS (SELECT 1 FROM v{next} WHERE v{next}.k = x.k)",
     "SELECT x.k FROM x, LATERAL (SELECT k FROM v{next} WHERE v{next}.k = x.k) l",
