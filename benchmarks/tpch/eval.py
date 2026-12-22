@@ -28,7 +28,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import quixote as qe
-from benchmarks import prepare_vortex
+from benchmarks import file_reads, prepare_vortex
 from benchmarks.tpch import harness
 from benchmarks.tpch.compare import compare_tables
 from benchmarks.tpch.cpus import Turns
@@ -243,6 +243,7 @@ def _execute_query(
     spill_dir: Path | None = None,
     max_spill_bytes: str | int = 0,
     profile: bool = False,
+    query_name: str = "",
 ) -> tuple[pa.Table, QuerySample]:
     with (
         qe.Runtime(
@@ -255,6 +256,7 @@ def _execute_query(
         qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
     ):
         audited, resolve_query = _make_audited_context(session, allowed_paths)
+        file_reads.mark(query_name)
         t0 = time.perf_counter()
         c0 = time.process_time()
         handle = builder(audited, tables_dir)
@@ -263,6 +265,7 @@ def _execute_query(
         table = pa.table(result)
         cpu_ms = (time.process_time() - c0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        file_reads.mark()
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:
@@ -290,6 +293,7 @@ def _execute_sql_query(
     spill_dir: Path | None = None,
     max_spill_bytes: str | int = 0,
     profile: bool = False,
+    query_name: str = "",
     open_scans: bool = False,
     primary_keys: bool = True,
 ) -> tuple[pa.Table, QuerySample]:
@@ -313,6 +317,7 @@ def _execute_sql_query(
             # An opened scan has parsed its footers before the timer starts.
             session.register(name, session.scan_parquet(resolved) if open_scans else resolved,
                              primary_key=list(TPCH_PRIMARY_KEYS[name]) if primary_keys else None)
+        file_reads.mark(query_name)
         t0 = time.perf_counter()
         c0 = time.process_time()
         query = session.sql(sql_text)
@@ -320,6 +325,7 @@ def _execute_sql_query(
         table = pa.table(result)
         cpu_ms = (time.process_time() - c0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        file_reads.mark()
         del result
         plan_text = query.explain()
         if "stream ->" in plan_text or "table ->" in plan_text:
@@ -407,6 +413,7 @@ def run_eval(
                     spill_dir=spill_dir,
                     max_spill_bytes=max_spill_bytes,
                     profile=profile,
+                    query_name=qname,
                     open_scans=open_scans,
                     primary_keys=primary_keys,
                 )
@@ -421,6 +428,7 @@ def run_eval(
                 spill_dir=spill_dir,
                 max_spill_bytes=max_spill_bytes,
                 profile=profile,
+                query_name=qname,
             )
 
         def _compare(actual: pa.Table):

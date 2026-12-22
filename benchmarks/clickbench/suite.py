@@ -45,7 +45,7 @@ from benchmarks.tpch.cpus import (
     wait_until_quiet,
 )
 from benchmarks.tpch.harness import dataset_origin
-from benchmarks.tpch.suite import check_clients, host_environment, source_revision, stop_with_engine
+from benchmarks.tpch.suite import check_clients, count_reads, host_environment, source_revision, stop_with_engine
 
 DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
@@ -299,6 +299,9 @@ def main() -> None:
     parser.add_argument("--check-clients", action="store_true",
                         help="Also time DuckDB and DataFusion through their own clients at the highest thread count, "
                              "and fail if our scripts are slower (benchmarks/README.md)")
+    parser.add_argument("--count-reads", action="store_true",
+                        help="Also run each engine once under strace, and record how often a query opens a file "
+                             "and reads its footer")
     args = parser.parse_args()
     stop_with_engine()
 
@@ -450,8 +453,10 @@ def main() -> None:
     summary = summarize(args.out_dir)
     (args.out_dir / "summary.md").write_text(summary)
     print("\n" + summary, flush=True)
+    top = max(thread_counts)
+    if args.count_reads:
+        count_reads(engines, top, args, cores[:top], manifest, save_manifest, engine_command)
     if args.check_clients:
-        top = max(thread_counts)
         if slowed := check_clients("clickbench", engines, top, args, cores[:top], manifest, save_manifest):
             parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
 

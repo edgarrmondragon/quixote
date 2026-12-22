@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import quixote as qe
-from benchmarks import prepare_vortex
+from benchmarks import file_reads, prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
 from benchmarks.tpch.cpus import Turns
@@ -43,6 +43,7 @@ def _run_once(
     spill_dir: Path | None,
     max_spill_bytes: str | int,
     open_scans: bool = False,
+    query_name: str = "",
 ) -> tuple[pa.Table, dict]:
     with (
         qe.Runtime(
@@ -56,6 +57,7 @@ def _run_once(
     ):
         # An opened scan has parsed its footers before the timer starts.
         session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
+        file_reads.mark(query_name)
         t0 = time.perf_counter()
         c0 = time.process_time()
         query = session.sql(sql_text)
@@ -63,6 +65,7 @@ def _run_once(
         table = pa.table(result)
         cpu_ms = (time.process_time() - c0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        file_reads.mark()
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:
@@ -135,6 +138,7 @@ def run_benchmark(
                     spill_dir=active_spill,
                     max_spill_bytes=max_spill_bytes,
                     open_scans=open_scans,
+                    query_name=qname,
                 )
                 harness.verify_query(
                     data_dir,
@@ -161,6 +165,7 @@ def run_benchmark(
                         spill_dir=active_spill,
                         max_spill_bytes=max_spill_bytes,
                         open_scans=open_scans,
+                        query_name=qname,
                     )
                     samples.append(s)
                 wall_list = [s["wall_ms"] for s in samples]

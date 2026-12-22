@@ -155,7 +155,7 @@ def time_queries(
                     rel_tol=rel_tol,
                     abs_tol=abs_tol,
                 )
-                samples_ms = samples_ms or time_runs(lambda: execute(qid), runs)
+                samples_ms = samples_ms or time_runs(lambda: execute(qid), runs, qname)
             med = round(statistics.median(samples_ms), 3)
             records.append(
                 {

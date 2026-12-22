@@ -21,6 +21,9 @@ cargo install datafusion-cli --version 55.0.0 --locked --root build/clients
 ln -s bin/datafusion-cli build/clients/datafusion-cli
 ```
 
+With `--count-reads` a suite also runs each engine once under `strace`, untimed,
+and records how often one query opens a file and reads its footer.
+
 Polars has no client of its own. For ClickHouse, `clickhouse-local` is the
 client. chDB is the same engine in a Python library, but a slower build, so its
 times do not stand for ClickHouse. The suites expect the client at

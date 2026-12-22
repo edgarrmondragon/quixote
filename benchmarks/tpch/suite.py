@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmarks import bench_client, prepare_vortex
+from benchmarks import bench_client, file_reads, prepare_vortex
 from benchmarks.engines import CONFIGURATIONS
 from benchmarks.tpch import harness
 from benchmarks.tpch.cpus import (
@@ -293,6 +293,41 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
     return [engine for engine in engines if not checks.get(engine, {"ok": True})["ok"]]
 
 
+def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int], manifest: dict,
+                save: Callable[[], None], command: Callable[..., tuple[list[str], dict]]) -> None:
+    """Run each engine once more under strace, and record how often it opens files and reads footers."""
+    recorded = manifest.setdefault("file_reads", {})
+    footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
+    for engine in engines:
+        # ClickHouse's own client runs all of a query's executions in one process, which has no marks.
+        if engine in recorded or engine.endswith("-vortex") or engine == "clickhouse-local":
+            continue
+        directory = args.out_dir / "reads"
+        directory.mkdir(exist_ok=True)
+        trace, report = directory / f"{engine}.trace", directory / f"{engine}.tmp.json"
+        cmd, extra = command(engine, argparse.Namespace(**{**vars(args), "runs": 1}), threads, report)
+        cmd = [*file_reads.STRACE, "-o", _shown(trace), *cmd]
+        if pinned:
+            cmd = ["numactl", f"--physcpubind={','.join(map(str, pinned))}", f"--membind={args.numa_node}", *cmd]
+        env = {**{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}, **extra, "BENCHMARK_COUNT_READS": "1"}
+        if args.lock:
+            env.update(turn_environment(args.lock, args.max_background_cpus, args.settle_timeout))
+        print(f"== {engine} {threads}t under strace", flush=True)
+        try:
+            run_engine(cmd, env, None)
+            with trace.open(errors="replace") as lines:
+                counts = file_reads.count(lines, footers)
+        finally:
+            trace.unlink(missing_ok=True)
+            report.unlink(missing_ok=True)
+        out = directory / f"{engine}.json"
+        out.write_text(json.dumps(counts, indent=1) + "\n")
+        recorded[engine] = {"threads": threads, **file_reads.summarize(counts), "result": f"reads/{out.name}",
+                            "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+        save()
+        print(f"{engine}: {recorded[engine]['most_footers']}", flush=True)
+
+
 def is_recorded_report(path: Path, engine: str, threads: int, manifest: dict) -> bool:
     """True when `path` is a complete report that the manifest records exactly once, unchanged."""
     if not is_complete_report(path, engine, threads):
@@ -334,6 +369,9 @@ def main() -> None:
     parser.add_argument("--check-clients", action="store_true",
                         help="Also time DuckDB and DataFusion through their own clients at the highest thread count, "
                              "and fail if our scripts are slower (benchmarks/README.md)")
+    parser.add_argument("--count-reads", action="store_true",
+                        help="Also run each engine once under strace, and record how often a query opens a file "
+                             "and reads its footer")
     args = parser.parse_args()
     args.queries = None
     stop_with_engine()
@@ -474,8 +512,10 @@ def main() -> None:
                     record.update(benchmark_cpu_s=turns["cpu_s"], other_cpu_s=turns["other_cpu_s"])
             manifest["runs"].append(record)
             save_manifest()
+    top = max(thread_counts)
+    if args.count_reads:
+        count_reads(engines, top, args, cores[:top], manifest, save_manifest, engine_command)
     if args.check_clients:
-        top = max(thread_counts)
         if slowed := check_clients("tpch", engines, top, args, cores[:top], manifest, save_manifest):
             parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
 

@@ -19,6 +19,7 @@ import time
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from benchmarks import file_reads
 from benchmarks.tpch.compare import compare_tables
 from benchmarks.tpch.cpus import Turns
 from benchmarks.tpch.spec import TPCH_SPECS
@@ -107,13 +108,15 @@ def host_info() -> dict:
     }
 
 
-def time_runs(execute: Callable[[], pa.Table], runs: int) -> list[float]:
+def time_runs(execute: Callable[[], pa.Table], runs: int, query: str = "") -> list[float]:
     """Milliseconds until each result is complete. Freeing the result is not timed."""
     samples_ms: list[float] = []
     for _ in range(runs):
+        file_reads.mark(query)
         t0 = time.perf_counter()
         result = execute()
         samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        file_reads.mark()
         del result
     return samples_ms
 
@@ -147,7 +150,7 @@ def time_queries(
             cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
             if not cmp.ok:
                 raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
-            samples_ms = samples_ms or time_runs(lambda: execute(qid), runs)
+            samples_ms = samples_ms or time_runs(lambda: execute(qid), runs, qname)
         med = round(statistics.median(samples_ms), 3)
         records.append(
             {
