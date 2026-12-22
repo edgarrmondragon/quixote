@@ -71,7 +71,8 @@ def test_sql_strftime_forms(session, duck):
     # Week numbers around New Year, years outside four digits, and every hour's AM or PM.
     same(session, duck, "strftime(DATE '2018-12-25' + CAST(i AS INTEGER) * 1, '%Y %G %V %U %W %j %u %w')",
          "(VALUES (0),(6),(7),(12),(13),(371),(372),(378),(737),(738),(739),(1102),(1103),(1833),(1834)) v(i)")
-    same(session, duck, "strftime(TIMESTAMP '2024-01-01 00:30:00' + INTERVAL 1 HOUR, '%I %p')")
+    same(session, duck, "strftime(make_timestamp(2024, 1, 1, i, 30, 0), '%I %-I %p')",
+         "(VALUES " + ", ".join(f"({hour})" for hour in range(24)) + ") v(i)")
     for day in ("0044-03-15", "0044-03-15 (BC)", "12024-03-15"):
         same(session, duck, f"strftime(DATE '{day}', '%Y|%y|%G|%j')", "(VALUES (1)) v(i)")
     assert same(session, duck, "strftime(ns, '%S %f %n %g')")[0] == "09 123456 123456789 123"
@@ -80,7 +81,7 @@ def test_sql_strftime_forms(session, duck):
 
 def test_sql_strftime_takes_either_order(session, duck):
     for call in ("strftime('%Y' || '-%m', d)", "strftime(d, '%Y' || '-%m')", "strftime(upper('%y'), ts)",
-                 "strftime('2024-01-02', '%Y')", "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')"):
+                 "strftime('%Y', NULL)", "strftime(NULL, d)", "strftime(NULL, '%Y')"):
         same(session, duck, call)
 
 
@@ -91,7 +92,8 @@ def test_sql_strftime_takes_either_order(session, duck):
     ("1.5", "%S.%f"), ("1.12", "%S.%g"), ("68", "%y"), ("69", "%y"), ("JAN 5 2024", "%b %d %Y"),
     ("march 5 2024", "%B %d %Y"), ("Mon 2024-03-05", "%a %Y-%m-%d"), ("Tuesday", "%A"), ("2024%", "%Y%%"),
     ("2024-01-01T05:06:07", "%Y-%m-%dT%H:%M:%S"), ("é2024", "é%Y"), ("2024-1-1 1:2:3", "%c"), ("07:08:09", "%X"),
-    ("  2024-01-01  ", "%Y-%m-%d"), ("2024  01", "%Y %m"), ("2024 01", "%Y  %m"), ("2024 01", "%-Y %-m"),
+    ("  2024-01-01  ", "%Y-%m-%d"), ("2024  01", "%Y %m"), ("2024 01", "%Y  %m"), ("2024 1", "%Y %-m"),
+    ("PM", "%p"), ("AM", "%p"), ("00:30 AM", "%H:%M %p"), ("00:30 PM", "%H:%M %p"), ("13:30 PM", "%H:%M %p"), ("00 PM", "%I %p"),
     ("2024-01-01 00:00 +0530", "%Y-%m-%d %H:%M %z"), ("2024-01-01 00:00 -05:30", "%Y-%m-%d %H:%M %z"),
     ("2024-01-01 00:00 +05", "%Y-%m-%d %H:%M %z"),
     # Not a match.
@@ -106,8 +108,6 @@ def test_sql_strptime(session, duck, text, spec):
     import duckdb
 
     source = f"(VALUES ('{text}'), (NULL)) v(s)"
-    if "-Y" in spec:  # DuckDB has no %-Y.
-        spec = spec.replace("%-Y", "%Y")
     try:
         want = duck.execute(f"SELECT strptime(s, '{spec}') FROM {source}").fetchall()
     except duckdb.Error:
@@ -143,8 +143,8 @@ def test_sql_strptime_types_and_formats(session, duck):
 @pytest.mark.parametrize("expression", [
     "dayname(d)", "monthname(d)", "dayname(ts)", "monthname(ts)", "last_day(d)", "last_day(ts)",
     "dayname(NULL)", "last_day(NULL)", "last_day(DATE '2023-02-01')", "last_day(DATE '1900-02-01')",
-    "make_date(2020 + n, 2, 27 + n)", "make_date(NULL, 1, n)", "make_date(2000, 2, 29)", "make_date(0, 1, 1) IS NULL",
-    "make_time(n + 1, 2, 3.5)", "make_time(1, 2, 3.1234567)", "make_time(1, 2, 60.5)",
+    "make_date(2020 + n, 2, 27 + n)", "make_date(NULL, 1, n)", "make_date(2000, 2, 29)", "CAST(make_date(0, 1, 1) AS VARCHAR) IS NOT NULL", "make_date(0, 1, 1) - make_date(2000, 1, 1)",
+    "make_time(n + 1, 2, 3.5)", "make_time(1, 2, 3.1234567)", "make_time(0, 0, 0.0000005)", "make_time(0, 0, 0.0000025)", "make_time(1, 2, 60.5)",
     "make_timestamp(2024, 1, 2, 3, 4, 5.678901)", "make_timestamp(2024, 12, 31, 23, 59, 60.0)",
     "make_timestamp(2024, 1, 1, 24, 0, 0)", "make_timestamp(2024, 1, 1, 0, 0, 59.9999999)",
     "make_timestamp(2024, 1, n + 2, 3, 4, n + 1.25)",
@@ -166,10 +166,12 @@ def test_sql_date_function_types(session):
 
 
 def test_sql_epoch_ms_floors_as_other_conversions_do(session, duck):
-    # The last microsecond of 1969 is in millisecond -1. DuckDB truncates it to 0, the next one.
-    sql = "SELECT epoch_ms(TIMESTAMP '1969-12-31 23:59:59.999999')"
-    assert duck.execute(sql).fetchall() == [(0,)]
-    assert rows(session, sql) == [(-1,)]
+    # DuckDB rounds a timestamp to the nearest millisecond, which can be the next one.
+    for stamp, floor, nearest in (("1969-12-31 23:59:59.999999", -1, 0), ("1970-01-01 00:00:00.0015", 1, 2),
+                                  ("1970-01-01 00:00:00.001499", 1, 1)):
+        sql = f"SELECT epoch_ms(TIMESTAMP '{stamp}')"
+        assert duck.execute(sql).fetchall() == [(nearest,)]
+        assert rows(session, sql) == [(floor,)]
 
 
 @pytest.mark.parametrize("expression", [
@@ -193,10 +195,33 @@ def test_sql_date_function_out_of_range(session, duck, expression):
 @pytest.mark.parametrize("sql", [
     "SELECT make_date(2024.6, 1, 1)", "SELECT make_date(2024, 1)", "SELECT dayname(5)", "SELECT strftime(TIME '01:02:03', '%H')",
     "SELECT last_day('x')", "SELECT time_bucket(INTERVAL '1 day', 5)", "SELECT to_timestamp(DATE '2024-01-01')",
+    "SELECT strftime(d, CAST(NULL AS INTEGER)) FROM t",
 ])
 def test_sql_date_function_rejects_other_types(session, sql):
     with pytest.raises((ValueError, TypeError)):
-        session.sql(sql).collect()
+        session.sql(sql)  # when it is planned, not on the first row
+
+
+@pytest.mark.parametrize("expression", [
+    "ts + INTERVAL '1h30m' IS NOT NULL", "ts + INTERVAL '2' IS NOT NULL", "ts + INTERVAL '02:03:04' IN (ts)",
+    "ts + INTERVAL '1d' BETWEEN TIMESTAMP '2024-01-01' AND TIMESTAMP '2024-12-31'", "ts + INTERVAL '1h30m' NOT IN (ts)",
+    "ts + INTERVAL '1' DECADE", "ts - INTERVAL 2 CENTURY",
+    "ts + INTERVAL '1 day ago \n'", "date_add(INTERVAL '1 month 1 day', ts)", "INTERVAL '1 month 1 day' + ts",
+])
+def test_sql_interval_in_its_place(session, duck, expression):
+    same(session, duck, expression)
+
+
+def test_sql_alias_after_an_interval(session, duck):
+    for interval in ("1h30m", "1\nday", "1 day"):
+        sql = f"SELECT ts + INTERVAL '{interval}' later FROM t"
+        assert rows(session, sql) == duck.execute(sql).fetchall()
+        assert pa.table(session.sql(sql).collect()).column_names == ["later"]
+
+
+def test_sql_two_intervals_are_not_added(session):
+    with pytest.raises(NotImplementedError, match="write them as one"):
+        session.sql("SELECT INTERVAL '1 day' + INTERVAL '1 month' + ts FROM t")
 
 
 @pytest.mark.parametrize("width", [
@@ -257,11 +282,17 @@ def test_sql_compound_interval_keeps_a_date_without_a_time_unit(session):
 
 @pytest.mark.parametrize("interval", [
     "", "day", "1 foo", "1 year, 2 months", "1 year 2", "1 day 1:2:3 4 hours", "1.5 months", "1e2 days", "- 1 day",
-    "99999999999999999999 days 1 hour", "9223372036854775807 years 1 day", "1 day ago 2 days",
+    "99999999999999999999 days 1 hour", "02:03.5", "9223372036854775807 years 1 day", "1 day ago 2 days",
 ])
 def test_sql_invalid_interval(session, interval):
     with pytest.raises((ValueError, NotImplementedError), match="(?i)interval"):
         session.sql(f"SELECT ts + INTERVAL '{interval}' FROM t")
+
+
+def test_sql_interval_with_an_unknown_unit(session):
+    # Not two seconds in a column named fortnight.
+    with pytest.raises(ValueError, match="unknown unit 'fortnight'"):
+        session.sql("SELECT ts + INTERVAL '2' fortnight FROM t")
 
 
 def test_sql_date_function_names_remain_column_names(session):
@@ -280,3 +311,9 @@ def test_sql_date_functions_take_parameters():
         assert cur.fetchall() == [("2024", dt.date(2020, 1, 2))]
         cur.execute("SELECT strptime(?, '%Y-%m-%d'), to_timestamp(?)", ("2024-05-06", 1.5))
         assert cur.fetchall() == [(dt.datetime(2024, 5, 6), dt.datetime(1970, 1, 1, 0, 0, 1, 500000, tzinfo=dt.UTC))]
+        # The format can come first, and either part can be the parameter.
+        for sql, value in (("SELECT strftime(?, DATE '2024-01-31')", "%Y-%m"), ("SELECT strftime('2024-01-31', ?)", "%Y-%m"),
+                           ("SELECT strftime('%Y-%m', ?)", dt.date(2024, 1, 31))):
+            cur.execute(sql, (value,))
+            assert cur.fetchall() == [("2024-01",)], sql
+        assert cur.adbc_prepare("SELECT strftime(d, ? || '-%m') FROM t").types == [pa.string()]

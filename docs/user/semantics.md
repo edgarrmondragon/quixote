@@ -196,7 +196,8 @@ not match is an error; `try_strptime(format)` returns null for it.
 `make_timestamp(year, month, day, hour, minute, second)` build Date32, Time64 and
 Timestamp values in microseconds from integers. Seconds may have a fraction and
 round to a microsecond, and 60 seconds count as the next minute. A row with a
-null part is null, and one with a part out of range is an error.
+null part is null, and one with a part out of range is an error, as is a time of
+24:00.
 
 For integer, string, binary, date and timestamp columns, `is_in(values)` returns null for null inputs.
 A missing value returns null if the list contains null, and false otherwise.

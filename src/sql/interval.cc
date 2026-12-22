@@ -52,7 +52,7 @@ class Reader {
     std::string_view rest = text_;
     bool any = false, time_of_day = false;
     for (SkipSpace(rest); !rest.empty(); SkipSpace(rest)) {
-      if (any && detail::FoldAscii(rest) == "ago") {
+      if (const auto word = rest.substr(0, rest.find_last_not_of(" \t\n\r\v\f") + 1); any && detail::FoldAscii(word) == "ago") {
         for (auto& value : fields_) value = -value;
         break;
       }
@@ -108,13 +108,14 @@ class Reader {
   // The rest of 02:03 or 02:03:04.5, after the hour.
   Int128 ClockTime(std::string_view& rest, Int128 hour) {
     Int128 parts[2] = {0, 0};
-    for (auto& part : parts) {
-      if (rest.empty() || rest.front() != ':') break;
+    size_t count = 0;
+    for (; count < 2 && !rest.empty() && rest.front() == ':'; ++count) {
       rest.remove_prefix(1);
-      part = Digits(rest);
-      if (part > 59) Invalid();
+      parts[count] = Digits(rest);
+      if (parts[count] > 59) Invalid();
     }
-    return (hour * 3600 + parts[0] * 60 + parts[1]) * kSecond + Fraction(rest, kSecond);
+    const Int128 fraction = count == 2 ? Fraction(rest, kSecond) : 0;  // 02:03.5 is not a time
+    return (hour * 3600 + parts[0] * 60 + parts[1]) * kSecond + fraction;
   }
 
   // A number and its unit. A number alone counts seconds.

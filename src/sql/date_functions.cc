@@ -88,8 +88,10 @@ class DateFunctionBinder {
   std::optional<std::string> Format(size_t i) { return Format(i, Argument(i, Type::Utf8)); }
   std::optional<std::string> Format(size_t i, const BoundVal& v) {
     const auto& node = detail::ExprAccess::Get(v.expr);
-    if (node.op == detail::Op::TypedNull) return std::nullopt;
-    if (node.op != detail::Op::Literal || !v.type.is_text())
+    if (!v.type.is_text()) Fail(ast_.args[i].pos, fn_ + " requires a format string", ErrorCode::Type);
+    // While the types of parameters are inferred, a format that depends on one is not known.
+    if (node.op == detail::Op::TypedNull || v.has_param) return std::nullopt;
+    if (node.op != detail::Op::Literal)
       Fail(ast_.args[i].pos, fn_ + " requires a constant format", ErrorCode::NotImplemented);
     return node.name;
   }
@@ -105,7 +107,8 @@ class DateFunctionBinder {
   BoundVal Strftime() {
     Arguments(2, "a date and a format");
     // SQLite puts the format first, and DuckDB takes either order.
-    bool format_first = ast_.args[0].kind == ExprKind::String && ast_.args[1].kind != ExprKind::String;
+    bool format_first = ast_.args[0].kind == ExprKind::String && ast_.args[1].kind != ExprKind::String &&
+                        ast_.args[0].text.find('%') != std::string::npos;
     auto second = Argument(1, format_first ? Type::Date32 : Type::Utf8);
     format_first = format_first || IsTemporal(second.type);
     const auto v = format_first ? Temporal(1, std::move(second)) : Temporal(0, Type::Date32);

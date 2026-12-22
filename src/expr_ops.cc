@@ -987,7 +987,7 @@ Vector EvaluateExprOp(const BoundExpr& expr, const Vector& left, const Vector& r
           failed = hour < 0 || hour > 24 || minute < 0 || minute > 59 || !(second >= 0 && second < 61);
           if (failed) break;
           const int64_t micros = static_cast<int64_t>(hour * 60 + minute) * 60'000'000 +
-                                 static_cast<int64_t>(std::nearbyint(second * 1e6));
+                                 static_cast<int64_t>(std::round(second * 1e6));
           constexpr int64_t kDay = 86'400'000'000;
           failed = expr.type == Type::Int64 ? micros > kDay : micros >= kDay;
           if (!failed) out.values[row] = micros;

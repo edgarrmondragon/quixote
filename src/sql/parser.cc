@@ -1722,6 +1722,10 @@ class Parser {
 
   // left + right or left - right. The parts of INTERVAL '1 year 2 months' apply in turn.
   ExprAst AddTerm(ExprAst left, std::string op, ExprAst right, Position p) {
+    if (left.kind == ExprKind::Interval && right.kind == ExprKind::Interval)
+      Fail(p, "adding two intervals is not supported; write them as one, as in INTERVAL '1 month 2 days'",
+           ErrorCode::NotImplemented);
+    if (left.kind == ExprKind::Interval && op == "+") std::swap(left, right);
     if (right.kind == ExprKind::Interval && !right.args.empty()) {
       for (auto& part : right.args) left = AddTerm(std::move(left), op, std::move(part), p);
       return left;
@@ -1829,6 +1833,18 @@ class Parser {
     return expr;
   }
 
+  // One part, or an Interval with several in args.
+  ExprAst IntervalFromText(const std::string& text, Position p) {
+    auto parts = ParseIntervalText(text, p);
+    if (parts.size() == 1) return std::move(parts.front());
+    ExprAst e;
+    e.kind = ExprKind::Interval;
+    e.pos = p;
+    e.args = std::move(parts);
+    FinalizeExpr(e);
+    return e;
+  }
+
   ExprAst ParseInterval(Position p) {
     // Supports INTERVAL '90' DAY, INTERVAL '90 days', INTERVAL 90 DAY, and as an Interval
     // with parts in args, INTERVAL '1 year 2 months'.
@@ -1850,16 +1866,12 @@ class Parser {
       }
       const bool whole = val_text.find_first_not_of("0123456789", val_text.starts_with('-') || val_text.starts_with('+')) ==
                              std::string::npos && val_text.find_first_of("0123456789") != std::string::npos;
-      const bool unit_follows = unit_text.empty() && Peek().kind == TokKind::Ident && !IsAliasStopKeyword(Peek().folded);
+      // '2' DAY has its unit after the text. '1h30m' has its own, so what follows is not one.
+      const bool unit_follows = unit_text.empty() && whole && Peek().kind == TokKind::Ident &&
+                                !IsAliasStopKeyword(Peek().folded) && !AtKw("is") && !AtKw("in") &&
+                                !AtKw("between") && !AtKw("not");
       if (unit_text.empty() ? !unit_follows : !whole || !TryNormalizeIntervalUnit(unit_text)) {
-        auto parts = ParseIntervalText(val_text + " " + unit_text, p);
-        if (parts.size() == 1) return std::move(parts.front());
-        ExprAst e;
-        e.kind = ExprKind::Interval;
-        e.pos = p;
-        e.args = std::move(parts);
-        FinalizeExpr(e);
-        return e;
+        return IntervalFromText(val_text + " " + unit_text, p);
       }
     } else if (Peek().kind == TokKind::Number) {
       val_text = Advance().text;
@@ -1877,6 +1889,7 @@ class Parser {
     } else {
       unit_text = detail::FoldAscii(unit_text);
     }
+    if (!TryNormalizeIntervalUnit(unit_text)) return IntervalFromText(val_text + " " + unit_text, p);
     // Validate integer count
     (void)ParseSqlInt64(val_text, p);
     ExprAst e;

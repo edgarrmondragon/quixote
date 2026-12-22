@@ -231,7 +231,7 @@ bool TimeFormat::Parse(std::string_view text, int64_t& out) const {
   while (!text.empty() && IsSpace(text.front())) text.remove_prefix(1);
   if (!text.empty()) return false;
   if (half >= 0) {
-    if (hour < 1 || hour > 12) return false;
+    if (hour > 12) return false;  // %I takes no 0, and %H can read one
     hour = hour % 12 + half * 12;
   }
   int64_t days;

@@ -40,7 +40,8 @@ def test_strptime_reads_what_strftime_wrote(session):
 def test_nanoseconds_at_the_ends_of_their_range(session):
     lowest, highest = -(2**63) + 1, 2**63 - 1
     table = pa.table({"ts": pa.array([lowest, highest, -1], pa.timestamp("ns"))})
-    query = session.from_arrow(table).select(qe.col("ts").strftime("%Y-%m-%d %H:%M:%S.%n").alias("s"))
+    session.register("ends", table)
+    query = session.sql("SELECT ts FROM ends").select(qe.col("ts").strftime("%Y-%m-%d %H:%M:%S.%n").alias("s"))
     assert pa.table(query.collect())["s"].to_pylist() == [
         "1677-09-21 00:12:43.145224193", "2262-04-11 23:47:16.854775807", "1969-12-31 23:59:59.999999999"]
     back = query.select(qe.col("s").strptime("%Y-%m-%d %H:%M:%S.%n").alias("ts"))

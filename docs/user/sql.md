@@ -257,8 +257,8 @@ correlated `EXISTS`.
   `make_timestamp`, `date_add` and `datepart` (`date_part`) are also supported.
 - `to_timestamp(seconds)` returns a UTC `TIMESTAMPTZ`. `epoch_ms(n)` turns
   milliseconds into a `TIMESTAMP`, and `epoch_ms(ts)` turns a timestamp into
-  milliseconds. It floors, so a time before 1970 stays in its own millisecond;
-  DuckDB truncates toward zero.
+  milliseconds. It rounds down, as other conversions do; DuckDB rounds a
+  timestamp to the nearest millisecond.
 - `time_bucket(INTERVAL '15 minutes', ts)` returns the start of the bucket. As in
   DuckDB, buckets of months count from January 2000 and all others from Monday,
   3 January 2000. A third argument for the origin is not supported.
