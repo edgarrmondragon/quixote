@@ -281,20 +281,20 @@ return several partial counts for a key, and the next one adds them up:
   second pass over the disk to count them is gone.
 
 One socket of a quiet dual 64-core EPYC 7763 host, `-O2` builds of `669f62b0` and
-this change. With 64 threads: range of nine runs in three alternating rounds. With
-32 and 8 threads: median of two runs, `90d7bc25` against a build before the last
-two fixes. DuckDB wrote the ClickBench files, as Parquet V2, and declared every
-column required.
+this change, so before #416 and #422. With 64 threads: range of nine runs in three
+alternating rounds. With 32 threads: median of two runs. With 8 threads: one run.
+DuckDB wrote the ClickBench files, as Parquet V2, and declared every column
+required.
 
 | Query, required columns | 64 threads | 32 threads | 8 threads |
 | --- | ---: | ---: | ---: |
-| ClickBench Q10: users by phone model | 262–290 → 65–80 ms | 263 → 78 ms | 309 → 164 ms |
-| ClickBench Q11: users by phone and model | 236–263 → 70–81 ms | 248 → 82 ms | 308 → 184 ms |
-| ClickBench Q13: users by search phrase | 266–285 → 280–304 ms | 446 → 346 ms | 1,339 → 991 ms |
-| `URL`s by `RegionID` | 3.00–3.29 → 1.74–1.92 s | 3.09 → 2.20 s | 6.18 → 4.44 s |
-| Regions by search phrase | 325–405 → 300–310 ms | 455 → 375 ms | 1,333 → 1,228 ms |
-| TPC-H Q16, SF 10 | 50–80 → 50–58 ms | 46 → 42 ms | 78 → 38 ms |
-| TPC-H Q16, SF 100 | 128–159 → 129–139 ms |  |  |
+| ClickBench Q10: users by phone model | 262–290 → 65–80 ms | 277 → 76 ms | 316 → 165 ms |
+| ClickBench Q11: users by phone and model | 236–263 → 70–81 ms | 251 → 85 ms | 322 → 181 ms |
+| ClickBench Q13: users by search phrase | 266–285 → 280–304 ms | 475 → 344 ms | 1,350 → 1,015 ms |
+| `URL`s by `RegionID` | 3.00–3.29 → 1.74–1.92 s | 3.28 → 2.20 s | 6.32 → 4.48 s |
+| Regions by search phrase | 325–405 → 300–310 ms | 499 → 379 ms | 1,354 → 1,264 ms |
+| TPC-H Q16, SF 10 | 50–80 → 50–58 ms | 48 → 47 ms | 108 → 38 ms |
+| TPC-H Q16, SF 100 | 128–159 → 129–139 ms | 156 → 151 ms | |
 
 On the published ClickBench files, whose columns allow nulls, the same queries at
 64 threads stayed within 2%, and `URL`s by `RegionID` took 5% less. At 32 threads
