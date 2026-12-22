@@ -329,12 +329,13 @@ def test_run_eval_no_warmup_skips_extra_pass(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.skipif(not os.getenv("QUIXOTE_TEST_PARQUET"), reason="requires Parquet")
+@pytest.mark.parametrize("options", [[], ["--one-runtime"], ["--one-runtime", "--frontend", "sql"]])
 @pytest.mark.parametrize(("runtime_limit", "query_limit", "expected_status"), [
     ("64 MiB", "16 MiB", "pass"),
     ("1 KiB", "16 MiB", "fail"),
     ("64 MiB", "1 KiB", "fail"),
 ])
-def test_eval_cli_reports_memory_for_timed_q6(tmp_path, monkeypatch, capsys,
+def test_eval_cli_reports_memory_for_timed_q6(tmp_path, monkeypatch, capsys, options,
                                              runtime_limit, query_limit, expected_status):
     pa, _, _, _, _ = _require_eval()
     import pyarrow.parquet as pq
@@ -353,8 +354,11 @@ def test_eval_cli_reports_memory_for_timed_q6(tmp_path, monkeypatch, capsys,
     monkeypatch.setattr(sys, "argv", [
         "eval.py", "--data-dir", str(tmp_path), "--queries", "6", "--threads", "1",
         "--mode", "benchmark", "--runs", "2", "--skip-hash-check", "--json-out", str(out),
-        "--memory-limit", runtime_limit, "--query-memory-limit", query_limit,
+        "--memory-limit", runtime_limit, "--query-memory-limit", query_limit, *options,
     ])
+    started = []
+    runtime = tpch_eval.qe.Runtime
+    monkeypatch.setattr(tpch_eval.qe, "Runtime", lambda **settings: started.append(1) or runtime(**settings))
     # Without compiled objects the independent SIMD gate exits nonzero after writing the report.
     with pytest.raises(SystemExit) as exit_info:
         tpch_eval.main()
@@ -365,7 +369,8 @@ def test_eval_cli_reports_memory_for_timed_q6(tmp_path, monkeypatch, capsys,
     record, = report["queries"]
     assert record["status"] == expected_status, record["error"]
     if expected_status == "pass":
-        assert 0 < record["peak_working_bytes"] <= record["peak_reserved_bytes"] <= 16 * 1024**2
+        assert len(started) == (1 if options else 3)
+        assert 0 < record["peak_working_bytes"] <= (record["peak_reserved_bytes"] or 16 * 1024**2) <= 16 * 1024**2
     else:
         assert "ResourceLimitError" in record["error"]
     assert "Peak MiB" in capsys.readouterr().out
@@ -574,12 +579,14 @@ def test_q11_strict_inventory_threshold(tmp_path):
     assert result.to_pydict() == {"ps_partkey": [4, 3], "value": [Decimal("99970.00"), Decimal("10.01")]}
 
 
-def test_opened_scans_and_declared_keys_are_only_for_sql(tmp_path: Path):
+def test_eval_refuses_options_that_do_not_fit_together(tmp_path: Path):
     from benchmarks.tpch.eval import run_eval
 
     for option, target in (({"open_scans": True}, {"frontend": "plans"}), ({"primary_keys": True}, {"frontend": "plans"}),
-                           ({"open_scans": True}, {"frontend": "sql", "file_format": "vortex"})):
-        with pytest.raises(ValueError, match="need the SQL frontend"):
+                           ({"open_scans": True}, {"frontend": "sql", "file_format": "vortex"}),
+                           ({"one_runtime": True}, {"mode": "correctness"}),
+                           ({"one_runtime": True}, {"mode": "benchmark", "warmup": False})):
+        with pytest.raises(ValueError, match="need the SQL frontend|needs benchmark mode"):
             run_eval(tmp_path, **target, **option)
 
 
