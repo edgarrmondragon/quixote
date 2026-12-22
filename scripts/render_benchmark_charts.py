@@ -1281,7 +1281,6 @@ def render_clickbench_summary_svg(
     h = grid_bottom + 66
 
     first_suite = panels[0][2]["suite"]
-    first_versions = panels[0][2]["versions"]
     first_q_label = _quixote_rev_label(panels[0][2])
     for title, _sub, data, _threads in panels[1:]:
         s = data["suite"]
@@ -1303,12 +1302,17 @@ def render_clickbench_summary_svg(
                 f"ClickBench summary panel {title!r} uses {q_label}, "
                 f"which differs from {first_q_label} in the first panel"
             )
-        for eng in data["versions"]:
-            used, first = _built_label(data, eng, eng), _built_label(panels[0][2], eng, eng)
-            if eng in first_versions and used != first:
+    # An engine can be missing from some panels, so each is compared with the first panel that has it.
+    built_labels = {}
+    for title, _sub, data, _threads in panels:
+        for key, label, _, _ in active_engines:
+            if key not in data["totals"]:
+                continue
+            used = _built_label(data, key, label)
+            if (first := built_labels.setdefault(key, used)) != used:
                 raise ValueError(
                     f"ClickBench summary panel {title!r} uses {used}, "
-                    f"which differs from {first} in the first panel"
+                    f"which differs from {first} in an earlier panel"
                 )
     rows_count = int(first_suite.get("rows") or 0)
     rows_label = f"~{round(rows_count / 1_000_000)}M rows" if rows_count >= 1_000_000 else f"{rows_count:,} rows"
@@ -1375,7 +1379,6 @@ def render_clickbench_summary_svg(
                     f'  <text x="{meta_x:.1f}" y="{ry + 11.5:.1f}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{meta}</text>'
                 )
 
-    versions = panels[0][2]["versions"]
     linux_records = [
         r for _, _, data, _ in panels
         for r in data.get("records", [])
@@ -1390,11 +1393,7 @@ def render_clickbench_summary_svg(
         f"Measured by benchmarks/clickbench/suite.py · {quiet_note} · 43/43 verified against DuckDB · "
         f"{_files_label(first_suite)}"
     )
-    built_parts = [first_q_label]
-    for eng, label in (("duckdb", "DuckDB"), ("datafusion", "DataFusion"), ("chdb", "chDB")):
-        if eng in versions:
-            built_parts.append(_built_label(panels[0][2], eng, label))
-    line2 = " · ".join(built_parts)
+    line2 = " · ".join([first_q_label, *(built_labels[key] for key, *_ in active_engines if key != "quixote-sql")])
     out.append(f'  <text x="24" y="{h - 28}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line1}</text>')
     out.append(f'  <text x="24" y="{h - 12}" font-family="{FONT_SANS}" font-size="10.5" fill="{p["subtle"]}">{line2}</text>')
     out.append("</svg>")
