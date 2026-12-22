@@ -200,7 +200,8 @@ and ADBC APIs, installed-artifact checks and the short user guide in
   layout: a picture of made-up results was once passed on as a measurement. Use
   a real results directory, or assert on the SVG text in a test.
 - Take the time of another engine for a PR, commit, note or page only from
-  `suite.py` or `benchmarks/compare_sql.py`, and name its settings beside it.
+  `suite.py`, or a script that takes its settings from `benchmarks/engines.py`,
+  and name those settings beside it.
 - Do not type benchmark numbers into `README.md` or `docs/user`. Run
   `scripts/publish_benchmarks.py`, which checks the sweeps and writes the numbers
   between markers. It cannot check two things. Before a sweep is published, have
