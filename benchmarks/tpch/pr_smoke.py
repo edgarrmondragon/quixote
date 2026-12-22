@@ -1044,10 +1044,11 @@ def compare_round_reports(
 
     base_round_totals = [_round_total_ms(rep) for rep in base_rounds]
     head_round_totals = [_round_total_ms(rep) for rep in head_rounds]
-    base_total = sum(c.base_ms for c in comparisons)
-    head_total = sum(c.head_ms for c in comparisons)
+    # The comment gives the change that the verdict is about, so both come from the same means.
+    base_total = statistics.mean(base_round_totals)
+    head_total = statistics.mean(head_round_totals)
     total_delta_ms = head_total - base_total
-    total_delta_pct = (total_delta_ms / base_total * 100.0) if base_total > 0 else 0.0
+    total_delta_pct = _total_change_pct(base_round_totals, head_round_totals)
     total_status = _total_verdict(base_round_totals, head_round_totals, total_regression_pct)
     machine_other = [r["machine_other_cpus"] for r in (*base_rounds, *head_rounds) if r.get("machine_other_cpus") is not None]
 
@@ -1254,7 +1255,7 @@ def _render_suite_metrics(
         if change != "no change":
             change = f"{_fmt_abs_ms(suite.total_delta_ms)} / {change}"
         lines.append(
-            f"- **Total median:** {_fmt_sec(suite.base_total_ms)} -> {_fmt_sec(suite.head_total_ms)} (**{change}**)"
+            f"- **Total, mean of the rounds:** {_fmt_sec(suite.base_total_ms)} -> {_fmt_sec(suite.head_total_ms)} (**{change}**)"
         )
     if suite.base_round_totals_ms and suite.head_round_totals_ms:
         base_r = ", ".join(_fmt_sec(x) for x in suite.base_round_totals_ms)

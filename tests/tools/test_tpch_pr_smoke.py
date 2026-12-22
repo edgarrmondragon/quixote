@@ -809,7 +809,7 @@ def test_comment_says_faster_or_slower_in_words() -> None:
     assert mixed.improved_queries == ["Q01"]
     md = pr_smoke.render_comment(mixed)
     assert "### TPC-H smoke (SF 100, 16t): 1 query slower (total 19.6% faster)\n" in md
-    assert "- **Total median:** 4.50 s -> 3.62 s (**880 ms / 19.6% faster**)" in md
+    assert "- **Total, mean of the rounds:** 4.50 s -> 3.62 s (**880 ms / 19.6% faster**)" in md
     assert "- **Peak working memory:** 512 MiB -> 512 MiB (no change)" in md
     assert "- **Queries flagged slower:** Q02" in md
     assert "- **Queries flagged faster:** Q01" in md
@@ -1415,6 +1415,22 @@ def test_total_verdict_needs_more_than_the_scatter_of_the_rounds(
     assert pr_smoke._total_verdict(base, head, 3.0) == verdict
     opposite = {"slower": "faster", "faster": "slower", None: None}[verdict]
     assert pr_smoke._total_verdict(head, base, 3.0) == opposite
+
+
+def test_comment_gives_the_change_that_the_verdict_is_about() -> None:
+    # Each query has one slow round on head, never the same one. The medians of the queries are faster
+    # on head, but every round as a whole is slower.
+    base = [_eval_report({"Q01": 1000.0, "Q02": 1000.0, "Q03": 1000.0})] * 3
+    head = [_eval_report({f"Q0{q}": 1700.0 if q == slow else 950.0 for q in (1, 2, 3)}) for slow in (1, 2, 3)]
+    result = pr_smoke.compare_round_reports(
+        base, head, base_sha="b" * 40, head_sha="a" * 40, host="linux-x86_64", threads=16, pinned=True,
+        expected_queries=None,
+    )
+    assert result.total_status == "slower"
+    assert [q.head_ms for q in result.queries] == [950.0] * 3
+    md = pr_smoke.render_comment(result)
+    assert "3 interleaved rounds" in md and ": slower (total 20.0% slower)\n" in md
+    assert "- **Total, mean of the rounds:** 3.00 s -> 3.60 s (**600 ms / 20.0% slower**)" in md
 
 
 def test_more_rounds_decide_when_the_first_ones_differ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
