@@ -38,6 +38,10 @@ commit, the exact command for every run and the CPUs it was bound to.
 | `tpch/ryzen-ai-9-hx-370/` | Linux mini-PC (AMD Ryzen AI 9 HX 370, 12 cores, 28 GiB RAM, pinned physical cores) TPC-H SF 1, SF 10, and SF 100 sweeps at 12 and 8 cores: six-engine baselines (`2026-12-13-f263f51`), post-#318 (`2026-12-13-95e5d5f`), and `0.5.0` (`2026-12-14-faa130c`: SF 100 12c `29.93 s` plans / `32.08 s` SQL vs Polars `56.30 s`, DuckDB `69.95 s`, DataFusion `190.53 s`, chDB `385.07 s`). |
 | `clickbench/` | ClickBench partitioned-100 (`99,997,497` rows, 43/43 unmodified SQL queries verified against DuckDB) sweeps on all three machines (`epyc-7763/` at 64, 32, 16, 8 cores; `m5max/` at 18, 8 threads; `ryzen-ai-9-hx-370/` at 12, 8 cores): baselines (`2026-12-13-f263f51`, `2026-12-13-chdb-4.5.1`), post-#318 (`2026-12-13-95e5d5f`), and `0.5.0` (`2026-12-14-faa130c`: `9.64 s` on EPYC 64c, `8.24 s` on M5 Max 18t, `25.95 s` on Ryzen AI 9 12c; paired 8–64 core Parquet vs. Vortex under `epyc-7763/2026-12-14-faa130c-formats/`: `9.59 s` Parquet vs. `9.68 s` Vortex at 64c). |
 
+`investigations/` holds measurements that answer a question, with a README of
+their own. The first is `2026-12-22-how-we-measure/`: what moves these numbers
+besides the engine.
+
 `sweep/` and `rerun/` are history, not publishable results. They were
 recorded before the suite measured what other processes used during a run and
 before it hashed its reports, so the chart script refuses to publish them. It

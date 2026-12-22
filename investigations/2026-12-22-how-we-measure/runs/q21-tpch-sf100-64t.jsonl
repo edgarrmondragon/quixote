@@ -1,0 +1,8 @@
+{"q": 21, "ok": true, "ms": [1830.27], "cpu": [72245.2], "id": "pub", "t": 64, "ver": "0.5.1 p4-base", "round": 1, "load": 27.9, "at": 1797945771}
+{"q": 21, "ok": true, "ms": [10428.32], "cpu": [155254.5], "id": "pub+spill", "t": 64, "ver": "0.5.1 p4-base", "round": 1, "load": 44.5, "at": 1797945794}
+{"q": 21, "ok": true, "ms": [1811.68], "cpu": [73046.9], "id": "nokeys", "t": 64, "ver": "0.5.1 p4-base", "round": 1, "load": 51.1, "at": 1797945798}
+{"q": 21, "ok": true, "ms": [10545.72], "cpu": [158628.2], "id": "nokeys+spill", "t": 64, "ver": "0.5.1 p4-base", "round": 1, "load": 50.8, "at": 1797945821}
+{"q": 21, "ok": true, "ms": [1832.46], "cpu": [72618.7], "id": "nokeys", "t": 64, "ver": "0.5.1 p4-base", "round": 2, "load": 45.3, "at": 1797945969}
+{"q": 21, "ok": true, "ms": [10559.89], "cpu": [158461.1], "id": "nokeys+spill", "t": 64, "ver": "0.5.1 p4-base", "round": 2, "load": 34.6, "at": 1797945992}
+{"q": 21, "ok": true, "ms": [1810.09], "cpu": [72586.1], "id": "pub", "t": 64, "ver": "0.5.1 p4-base", "round": 2, "load": 35.0, "at": 1797945996}
+{"q": 21, "ok": true, "ms": [10549.39], "cpu": [155532.9], "id": "pub+spill", "t": 64, "ver": "0.5.1 p4-base", "round": 2, "load": 32.9, "at": 1797946018}

@@ -1,0 +1,88 @@
+{"q": 1, "ok": true, "ms": [1524.08], "cpu": [76249.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 9.4, "at": 1797948947}
+{"q": 2, "ok": true, "ms": [608.91], "cpu": [25352.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 9.4, "at": 1797948948}
+{"q": 3, "ok": true, "ms": [1647.87], "cpu": [77285.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 15.2, "at": 1797948952}
+{"q": 4, "ok": true, "ms": [852.41], "cpu": [36811.4], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 15.2, "at": 1797948953}
+{"q": 5, "ok": true, "ms": [2885.8], "cpu": [137959.5], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 20.3, "at": 1797948959}
+{"q": 6, "ok": true, "ms": [755.55], "cpu": [32778.8], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 20.3, "at": 1797948961}
+{"q": 7, "ok": true, "ms": [3591.93], "cpu": [181294.1], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 24.0, "at": 1797948968}
+{"q": 8, "ok": true, "ms": [3038.59], "cpu": [132255.0], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 24.4, "at": 1797948974}
+{"q": 9, "ok": true, "ms": [4462.85], "cpu": [208989.0], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 25.3, "at": 1797948983}
+{"q": 10, "ok": true, "ms": [2387.83], "cpu": [85345.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 25.8, "at": 1797948988}
+{"q": 11, "ok": true, "ms": [561.99], "cpu": [24771.8], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 23.9, "at": 1797948989}
+{"q": 12, "ok": true, "ms": [1183.37], "cpu": [50437.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 23.9, "at": 1797948991}
+{"q": 13, "ok": true, "ms": [1306.49], "cpu": [68384.8], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 27.8, "at": 1797948994}
+{"q": 14, "ok": true, "ms": [890.99], "cpu": [39169.9], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 27.8, "at": 1797948996}
+{"q": 15, "ok": true, "ms": [1713.62], "cpu": [72703.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 25.8, "at": 1797948999}
+{"q": 16, "ok": true, "ms": [371.31], "cpu": [15307.7], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 25.8, "at": 1797949000}
+{"q": 17, "ok": true, "ms": [4523.69], "cpu": [226189.4], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 41.4, "at": 1797949010}
+{"q": 18, "ok": true, "ms": [6151.64], "cpu": [294003.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 54.7, "at": 1797949023}
+{"q": 19, "ok": true, "ms": [1213.11], "cpu": [54365.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 57.5, "at": 1797949026}
+{"q": 20, "ok": true, "ms": [1644.37], "cpu": [71397.1], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 58.6, "at": 1797949029}
+{"q": 21, "ok": true, "ms": [5759.56], "cpu": [283840.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 66.5, "at": 1797949041}
+{"q": 22, "ok": true, "ms": [299.35], "cpu": [12937.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 1, "load": 66.5, "at": 1797949041}
+{"q": 1, "ok": true, "ms": [1225.5], "cpu": [69233.8], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 72.0, "at": 1797949045}
+{"q": 2, "ok": true, "ms": [613.56], "cpu": [25179.6], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 72.0, "at": 1797949046}
+{"q": 3, "ok": true, "ms": [1379.22], "cpu": [71471.9], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 72.7, "at": 1797949049}
+{"q": 4, "ok": true, "ms": [585.63], "cpu": [30130.5], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 72.7, "at": 1797949050}
+{"q": 5, "ok": true, "ms": [2643.98], "cpu": [132484.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 73.5, "at": 1797949055}
+{"q": 6, "ok": true, "ms": [502.07], "cpu": [26160.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 73.5, "at": 1797949056}
+{"q": 7, "ok": true, "ms": [3861.69], "cpu": [177483.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 74.0, "at": 1797949063}
+{"q": 8, "ok": true, "ms": [2735.17], "cpu": [126394.5], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 69.3, "at": 1797949069}
+{"q": 9, "ok": true, "ms": [4485.78], "cpu": [207847.6], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 63.9, "at": 1797949078}
+{"q": 10, "ok": true, "ms": [2434.27], "cpu": [85078.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 62.8, "at": 1797949083}
+{"q": 11, "ok": true, "ms": [593.87], "cpu": [25289.9], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 62.6, "at": 1797949084}
+{"q": 12, "ok": true, "ms": [906.43], "cpu": [45868.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 62.6, "at": 1797949086}
+{"q": 13, "ok": true, "ms": [1316.26], "cpu": [69255.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 63.3, "at": 1797949089}
+{"q": 14, "ok": true, "ms": [618.3], "cpu": [31165.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 63.3, "at": 1797949090}
+{"q": 15, "ok": true, "ms": [1120.03], "cpu": [58633.0], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 63.3, "at": 1797949092}
+{"q": 16, "ok": true, "ms": [369.12], "cpu": [14783.0], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 63.3, "at": 1797949093}
+{"q": 17, "ok": true, "ms": [3966.49], "cpu": [219213.1], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 60.7, "at": 1797949101}
+{"q": 18, "ok": true, "ms": [5908.94], "cpu": [281537.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 55.6, "at": 1797949112}
+{"q": 19, "ok": true, "ms": [1028.58], "cpu": [53832.6], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 56.9, "at": 1797949115}
+{"q": 20, "ok": true, "ms": [1477.48], "cpu": [68640.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 56.9, "at": 1797949118}
+{"q": 21, "ok": true, "ms": [5478.6], "cpu": [274869.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 60.1, "at": 1797949128}
+{"q": 22, "ok": true, "ms": [418.55], "cpu": [13575.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 1, "load": 56.1, "at": 1797949129}
+{"q": 1, "ok": true, "ms": [1515.19], "cpu": [76811.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 71.5, "at": 1797949266}
+{"q": 2, "ok": true, "ms": [588.18], "cpu": [25533.4], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 71.5, "at": 1797949267}
+{"q": 3, "ok": true, "ms": [1662.24], "cpu": [78341.1], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 69.2, "at": 1797949270}
+{"q": 4, "ok": true, "ms": [840.28], "cpu": [38025.1], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 69.2, "at": 1797949272}
+{"q": 5, "ok": true, "ms": [2801.87], "cpu": [139225.0], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 71.3, "at": 1797949278}
+{"q": 6, "ok": true, "ms": [761.23], "cpu": [33564.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 70.1, "at": 1797949279}
+{"q": 7, "ok": true, "ms": [3541.45], "cpu": [179652.9], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 69.7, "at": 1797949286}
+{"q": 8, "ok": true, "ms": [2820.92], "cpu": [128944.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 68.7, "at": 1797949292}
+{"q": 9, "ok": true, "ms": [4262.41], "cpu": [207574.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 66.8, "at": 1797949301}
+{"q": 10, "ok": true, "ms": [2469.39], "cpu": [84904.4], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 63.9, "at": 1797949306}
+{"q": 11, "ok": true, "ms": [564.79], "cpu": [25187.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 63.9, "at": 1797949307}
+{"q": 12, "ok": true, "ms": [1173.79], "cpu": [50767.3], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 65.6, "at": 1797949309}
+{"q": 13, "ok": true, "ms": [1309.43], "cpu": [68291.8], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 65.6, "at": 1797949312}
+{"q": 14, "ok": true, "ms": [935.78], "cpu": [38758.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 62.4, "at": 1797949314}
+{"q": 15, "ok": true, "ms": [1672.28], "cpu": [72028.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 62.4, "at": 1797949317}
+{"q": 16, "ok": true, "ms": [373.17], "cpu": [14812.8], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 62.4, "at": 1797949318}
+{"q": 17, "ok": true, "ms": [4485.61], "cpu": [227224.5], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 60.6, "at": 1797949327}
+{"q": 18, "ok": true, "ms": [6476.46], "cpu": [296023.7], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 61.9, "at": 1797949340}
+{"q": 19, "ok": true, "ms": [1219.9], "cpu": [56385.2], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 61.9, "at": 1797949342}
+{"q": 20, "ok": true, "ms": [1718.47], "cpu": [72039.6], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 62.8, "at": 1797949346}
+{"q": 21, "ok": true, "ms": [5837.32], "cpu": [279760.9], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 58.0, "at": 1797949358}
+{"q": 22, "ok": true, "ms": [301.48], "cpu": [12761.7], "id": "df-default", "t": 64, "ver": "55.0.0", "round": 2, "load": 58.0, "at": 1797949358}
+{"q": 1, "ok": true, "ms": [1215.19], "cpu": [69307.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 53.5, "at": 1797949362}
+{"q": 2, "ok": true, "ms": [618.56], "cpu": [25522.5], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 53.5, "at": 1797949363}
+{"q": 3, "ok": true, "ms": [1353.38], "cpu": [68896.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 56.0, "at": 1797949366}
+{"q": 4, "ok": true, "ms": [621.66], "cpu": [31912.9], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 56.0, "at": 1797949367}
+{"q": 5, "ok": true, "ms": [2458.61], "cpu": [129469.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 56.9, "at": 1797949372}
+{"q": 6, "ok": true, "ms": [490.04], "cpu": [25998.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 56.9, "at": 1797949373}
+{"q": 7, "ok": true, "ms": [3075.07], "cpu": [169799.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 58.4, "at": 1797949379}
+{"q": 8, "ok": true, "ms": [2498.31], "cpu": [122448.0], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 58.9, "at": 1797949384}
+{"q": 9, "ok": true, "ms": [4095.12], "cpu": [201955.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 59.4, "at": 1797949392}
+{"q": 10, "ok": true, "ms": [1987.67], "cpu": [80946.9], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 60.3, "at": 1797949396}
+{"q": 11, "ok": true, "ms": [561.0], "cpu": [25157.8], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 60.3, "at": 1797949397}
+{"q": 12, "ok": true, "ms": [926.85], "cpu": [45616.2], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 61.4, "at": 1797949399}
+{"q": 13, "ok": true, "ms": [1327.19], "cpu": [67829.9], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 61.4, "at": 1797949402}
+{"q": 14, "ok": true, "ms": [656.29], "cpu": [31202.1], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 61.4, "at": 1797949403}
+{"q": 15, "ok": true, "ms": [1112.45], "cpu": [58532.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 60.4, "at": 1797949405}
+{"q": 16, "ok": true, "ms": [371.92], "cpu": [15066.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 60.4, "at": 1797949406}
+{"q": 17, "ok": true, "ms": [3998.82], "cpu": [218247.6], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 61.5, "at": 1797949414}
+{"q": 18, "ok": true, "ms": [5908.61], "cpu": [279176.3], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 63.0, "at": 1797949426}
+{"q": 19, "ok": true, "ms": [1044.35], "cpu": [53570.4], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 63.0, "at": 1797949428}
+{"q": 20, "ok": true, "ms": [1374.56], "cpu": [65640.5], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 63.9, "at": 1797949431}
+{"q": 21, "ok": true, "ms": [5255.58], "cpu": [266478.8], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 64.3, "at": 1797949441}
+{"q": 22, "ok": true, "ms": [300.12], "cpu": [12800.7], "id": "df-bigcache", "t": 64, "ver": "55.0.0 4G", "round": 2, "load": 64.3, "at": 1797949442}
