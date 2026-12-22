@@ -30,7 +30,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
-from benchmarks.engines import CONFIGURATIONS, configurations_of  # noqa: E402
+from benchmarks.engines import CONFIGURATIONS, configurations_of, ran_as_configured  # noqa: E402
 import draw_benchmarks as draw  # noqa: E402
 import render_benchmark_charts as charts  # noqa: E402
 
@@ -86,6 +86,9 @@ def _load(directory: Path) -> dict:
         raise ValueError(f"{directory}: the engines were not bound to cores, so nobody can say how many they had")
     if any(report.get("summary", {}).get("simd_ok") is False for series in loaded["reports"].values() for report in series.values()):
         raise ValueError(f"{directory}: Quixote ran without its vector code")
+    for engine, series in loaded["reports"].items():
+        if not all(ran_as_configured(engine, report) for report in series.values()):
+            raise ValueError(f"{directory}: {engine} ran with other settings than benchmarks/engines.py has, which the page would show")
     if any((run.get("environment") or run.get("host_env") or {}).get("temporary_file_system") in ("tmpfs", "ramfs") for run in suite["runs"]):
         raise ValueError(f"{directory}: temporary files went into memory, so a query that needs them had less memory than another")
     files = (suite.get("rewrite") or {}).get("parquet_version")
