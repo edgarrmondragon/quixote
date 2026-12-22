@@ -301,7 +301,7 @@ def check_clients(benchmark: str, engines: list[str], threads: int, args: argpar
 
 # These map files into memory, which a trace of reads does not show. ClickHouse's own client is
 # left out too: it runs all executions of a query in one process, which sets no marks.
-UNTRACED_ENGINES = ("polars", "chdb", "quixote-vortex", "quixote-sql-vortex")
+UNTRACED_ENGINES = ("polars", "chdb", "clickhouse-local", "quixote-vortex", "quixote-sql-vortex")
 
 
 def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int], manifest: dict,
@@ -310,7 +310,7 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
     recorded = manifest.setdefault("file_reads", {})
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
-        if recorded.get(engine, {}).get("threads") == threads or engine in UNTRACED_ENGINES or engine.startswith("clickhouse-local"):
+        if recorded.get(engine, {}).get("threads") == threads or engine.startswith(UNTRACED_ENGINES):
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)

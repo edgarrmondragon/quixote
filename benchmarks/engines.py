@@ -74,6 +74,14 @@ CONFIGURATIONS = {
         keeps="footers, schemas and row counts",
         link="https://clickhouse.com/docs/concepts/features/performance/caches/query-condition-cache",
     ),
+    # See clickhouse-local-fresh-plans below. In chDB, Q9 took 7.2 s with remembered sizes and 4.8 s without.
+    "chdb-fresh-plans": Configuration(
+        "chdb",
+        "chDB (fresh plans)",
+        {"use_query_condition_cache": "0", "use_hash_table_stats_for_join_reordering": "0"},
+        keeps="footers, schemas and row counts",
+        link="https://clickhouse.com/docs/reference/settings/session-settings",
+    ),
     "clickhouse-local": Configuration(
         "clickhouse",
         "ClickHouse local",
