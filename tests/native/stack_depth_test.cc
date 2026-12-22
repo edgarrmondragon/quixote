@@ -15,6 +15,7 @@
 #include "quixote/adbc.h"
 #include "quixote/error.h"
 #include "quixote/sql.h"
+#include "sql/ast.h"
 #include "stack_guard.h"
 
 #ifdef _WIN32
@@ -32,10 +33,10 @@ namespace {
 constexpr size_t kSmallStack = detail::kFrameScale * 512 * 1024;
 constexpr bool kSanitized = detail::kFrameScale > 1;
 
-void OnSmallStack(std::function<void()> body) {
+void OnSmallStack(std::function<void()> body, size_t size = kSmallStack) {
 #ifdef _WIN32
   const auto run = [](void* f) -> unsigned { (*static_cast<std::function<void()>*>(f))(); return 0; };
-  const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, unsigned{kSmallStack},
+  const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, static_cast<unsigned>(size),
       static_cast<unsigned(__stdcall*)(void*)>(run), &body, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr));
   CHECK(thread);
   WaitForSingleObject(thread, INFINITE);
@@ -43,7 +44,7 @@ void OnSmallStack(std::function<void()> body) {
 #else
   pthread_attr_t attributes;
   pthread_t thread;
-  CHECK(pthread_attr_init(&attributes) == 0 && pthread_attr_setstacksize(&attributes, kSmallStack) == 0);
+  CHECK(pthread_attr_init(&attributes) == 0 && pthread_attr_setstacksize(&attributes, size) == 0);
   const auto run = [](void* f) -> void* { (*static_cast<std::function<void()>*>(f))(); return nullptr; };
   CHECK(pthread_create(&thread, &attributes, run, &body) == 0);
   CHECK(pthread_join(thread, nullptr) == 0 && pthread_attr_destroy(&attributes) == 0);
@@ -350,6 +351,26 @@ void ReleaseWithoutMemoryTest() {
   }
 }
 
+// An error can have to destroy a statement where the stack ends. On Windows it runs the
+// destructors on top of the frame that threw.
+void DestroyStatementTest() {
+  const auto plus = Repeat(" + 1", 800);
+  const std::string statements[] = {
+      "SELECT k" + plus + " FROM t",
+      "SELECT 1 WHERE " + Repeat("NOT ", 120) + "(1" + plus + " > 0)",
+      "SELECT 1" + plus + Repeat(" UNION ALL SELECT 1" + plus, 900),
+      "SELECT sum(k" + plus + ") FILTER (WHERE k" + plus + " > 0) OVER (PARTITION BY k" + plus + " ORDER BY k" + plus + ") FROM t",
+      "SELECT a.k FROM t a" + Join(900, "", [&](size_t i) { return " JOIN t b" + std::to_string(i) + (i % 100 ? " ON TRUE" : " ON 1" + plus + " > 0"); }),
+      Repeat("SELECT k FROM (", 60) + "SELECT (SELECT 1" + plus + ") AS k" + Repeat(") q", 60),
+      "WITH c AS (SELECT 1" + plus + ") SELECT * FROM (VALUES (1" + plus + ")) v ORDER BY 1" + plus,
+  };
+  for (const auto& text : statements) {
+    auto parsed = std::make_unique<std::vector<sql::StatementAst>>(sql::ParseScript(text));
+    auto copy = std::make_unique<std::vector<sql::StatementAst>>(*parsed);
+    OnSmallStack([&] { parsed.reset(); copy.reset(); }, detail::kFrameScale * 64 * 1024);
+  }
+}
+
 void StackLeftTest() {
   // A system may round the size up or put its own data on the stack.
   const size_t left = detail::StackLeft();
@@ -369,6 +390,7 @@ void StackLeftTest() {
 
 int main() {
   OnSmallStack(StackLeftTest);
+  OnSmallStack(DestroyStatementTest, 4 * kSmallStack * 4);
   OnSmallStack(ReleaseTest);
   OnSmallStack(ReleaseWithoutMemoryTest);
   OnSmallStack(SessionTest);

@@ -9,6 +9,7 @@
 #include <cctype>
 #include <charconv>
 #include <limits>
+#include <new>
 #include <unordered_set>
 #include <utility>
 
@@ -2489,6 +2490,18 @@ void SetNesting(QueryAst& query) {
     parts.Add(select.qualify);
   }
   SetFrom(query, parts);
+}
+
+ExprList::~ExprList() {
+  constexpr uint32_t kRecurse = 32;  // what may be left to the destructors of the elements
+  for (auto& element : *this) {
+    if (element.nesting <= kRecurse || element.args.empty()) continue;
+    try {
+      detail::ReleaseTree(std::make_shared<ExprList>(std::move(element.args)));
+    } catch (const std::bad_alloc&) {
+      return;  // the elements destroy their arguments themselves
+    }
+  }
 }
 
 ExprAst CombineTerms(std::string_view op, std::vector<ExprAst> terms) {
