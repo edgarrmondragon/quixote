@@ -143,7 +143,7 @@ not trust the result. It needs, for every engine that a page shows:
 - a run with the engine's defaults, so that nobody has to guess what our settings do
 - the same files, cores and settings for everything in one table, and V2 files that
   were made from the V1 files beside them
-- a clean checkout, and other processes on at most 2% of the cores
+- a clean checkout, and other processes on at most half a CPU of the measured socket
 - a review of the settings, kept on the branch and linked from the page
 
 An engine or a set of files without a result needs a `[[gap]]` with the reason.
