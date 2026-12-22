@@ -168,6 +168,32 @@ rose from 210 to 216 ms. Both builds scanned 9,148 whole groups and issued
 45,740 reads for Q06. These diagnostic runs leave a possible regression on
 many-group scans. Apple Silicon remains unmeasured.
 
+### Delta-encoded Parquet integers
+
+DuckDB's `PARQUET_VERSION V2` stores an INT32 or INT64 column that does not fit
+a dictionary as DELTA_BINARY_PACKED. Reading one value at a time took half to
+two thirds of the CPU of scanning such a column. The decoder now unpacks eight
+values at a time, with AVX2 where the CPU has it, and adds the deltas in a
+second pass. A selective read decodes blocks of 1,024 values, because every
+delta before a value must be added anyway.
+
+`69e9213d` against this change on one socket of a quiet dual 64-core EPYC 7763
+host, `-O2`, warm page cache, all answers verified. The V2 files come from
+`benchmarks/prepare_parquet.py`. Each round sums the per-query medians of three
+runs. The table gives the median of three alternating rounds, with the lowest
+and highest:
+
+| 32 threads | Files | Before | After |
+| --- | --- | ---: | ---: |
+| TPC-H SF 10, 22 queries | V2 | 1.82 s (1.80 to 1.84) | 1.25 s (1.25 to 1.25) |
+| TPC-H SF 10, 22 queries | current | 1.77 s (1.76 to 1.77) | 1.76 s (1.76 to 1.77) |
+| ClickBench, 43 queries | V2 | 18.51 s (18.38 to 18.67) | 18.07 s (18.03 to 18.08) |
+| ClickBench, 43 queries | current | 11.33 s (11.32 to 11.43) | 11.34 s (11.30 to 11.38) |
+
+CPU time for TPC-H on the V2 files fell from 45.4 to 23.0 s. ClickBench gains
+little because its V2 cost is in long strings. ARM64 runs a portable version
+with fixed shifts, whose speed is not measured on Apple Silicon.
+
 ### Q13's count merge
 
 Q13 counts orders per customer. Each context originally counted into its
