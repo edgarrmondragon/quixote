@@ -109,9 +109,12 @@ def test_a_trace_without_the_expected_marks_is_an_error(tmp_path: Path, monkeypa
     command = lambda engine, _args, _threads, out: (["run", "--engine", engine, "--out", str(out)], {})
     manifest: dict = {}
     queries = ["Q01", "Q02"]
-    # Polars and chDB map files into memory, so a trace of reads would show zero.
+    for threads in (4, 8, 64):
+        (tmp_path / f"duckdb-{threads}t.json").touch()
+    # Polars and chDB map files into memory, so a trace of reads would show zero. DataFusion ran into the
+    # time limit and has no result, so nothing bounds how long it would run here.
     for threads in (8, 8, 64):
-        suite.count_reads(["duckdb", "polars", "chdb"], threads, args, [], manifest, lambda: None, command)
+        suite.count_reads(["duckdb", "polars", "chdb", "datafusion"], threads, args, [], manifest, lambda: None, command)
         assert manifest["file_reads"]["duckdb"]["threads"] == threads and set(manifest["file_reads"]) == {"duckdb"}
     assert seen == ["duckdb", "duckdb"]
     queries.append("Q03")

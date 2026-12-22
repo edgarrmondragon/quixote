@@ -170,10 +170,12 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
     ):
         return False
     if engine in QUIXOTE_ENGINES and (
-        report.get("frontend"), report.get("file_format"), report.get("open_scans"), report.get("primary_keys")
+        report.get("frontend"), report.get("file_format"), report.get("open_scans"), report.get("primary_keys"),
+        report.get("one_runtime"),
     ) != (
         "plans" if engine == "quixote" else "sql", "vortex" if engine.endswith("-vortex") else "parquet",
         "--open-scans" in QUIXOTE_ENGINES[engine], "--declare-primary-keys" in QUIXOTE_ENGINES[engine],
+        True,
     ):
         return False
     if not ran_as_configured(engine, report):
@@ -337,6 +339,9 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
         if recorded.get(engine, {}).get("threads") == threads or engine.startswith(UNTRACED_ENGINES):
+            continue
+        if not (args.out_dir / f"{engine}-{threads}t.json").exists():  # It ran into the time limit, which strace has not.
+            print(f"{engine} has no result at {threads} threads, so its reads are not counted", flush=True)
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)

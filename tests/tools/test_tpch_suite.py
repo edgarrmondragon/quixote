@@ -205,6 +205,7 @@ def test_suite_is_complete_report_rejects_failed_or_unnormalized(tmp_path: Path)
         "file_format": "parquet",
         "open_scans": False,
         "primary_keys": False,
+        "one_runtime": True,
         "version": "0.1.0a1",
         "threads": 8,
         "total_median_ms": 46191.4,
@@ -235,7 +236,7 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
     from benchmarks.tpch.suite import is_complete_report
 
     path = tmp_path / "report.json"
-    report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False,
+    report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False, "one_runtime": True,
               "frontend": "sql", "file_format": "parquet", "summary": {"passed": 22, "failed": 0, "simd_ok": True}}
     accepted = {}
     for engine in ("quixote-sql-open", "quixote-sql-open-keys"):
@@ -244,7 +245,7 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
             accepted[engine, keys] = is_complete_report(path, engine, 8)
     assert accepted == {("quixote-sql-open", False): True, ("quixote-sql-open", True): False,
                         ("quixote-sql-open-keys", False): False, ("quixote-sql-open-keys", True): True}
-    for change in ({"open_scans": False}, {"frontend": "plans"}):
+    for change in ({"open_scans": False}, {"frontend": "plans"}, {"one_runtime": False}, {"one_runtime": None}):
         path.write_text(json.dumps({**report, "engine": "quixote-sql-open", **change}))
         assert not is_complete_report(path, "quixote-sql-open", 8)
     # Before the reports named these settings, the SQL runner declared primary keys.
@@ -444,7 +445,7 @@ def _scaling_dir(root: Path, name: str, commit: str, cpu: str, reports: list[tup
         options = CONFIGURATIONS[engine].options if engine in CONFIGURATIONS else {}
         report = {"engine": engine, "threads": threads, "version": "1", "runs": 3, "settings": {"options": options},
                   "frontend": "plans" if engine == "quixote" else "sql", "file_format": "parquet",
-                  "open_scans": "-open" in engine, "primary_keys": engine.endswith("-keys"),
+                  "open_scans": "-open" in engine, "primary_keys": engine.endswith("-keys"), "one_runtime": True,
                   "total_median_ms": seconds * 1000, "summary": {"passed": 22, "failed": 0, "total": 22},
                   "queries": [{"query": f"Q{n:02d}", "status": "pass", "median_ms": each, "samples_ms": [each] * 3}
                               for n in range(1, 23)]}
