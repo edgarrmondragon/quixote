@@ -44,6 +44,7 @@ from benchmarks.tpch.cpus import (
     turn_totals,
     wait_until_quiet,
 )
+from benchmarks.tpch.harness import dataset_origin
 from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
 
 DEFAULT_ENGINES = ("quixote-sql", *CONFIGURATIONS, "datafusion", "chdb")
@@ -325,6 +326,7 @@ def main() -> None:
         "rows": data_manifest["rows"],
         "partitions": data_manifest["partitions"],
         "dataset_sha256": dataset_fingerprint(data_manifest),
+        **dataset_origin(args.data_dir),
         "source": source_revision(),
         "queries": expected_queries,
         "pin": args.pin,
