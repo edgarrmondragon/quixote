@@ -113,6 +113,14 @@ def test_clickbench_charts_name_settings_and_refuse_mixed_ones(tmp_path: Path) -
     with pytest.raises(ValueError, match="default settings.*differs from.*parquet_metadata_cache"):
         charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64), ("Host B", "64c", defaults, 64)], "light")
 
+    # An engine that the first panel lacks is still compared and named.
+    alone = charts.load_clickbench(_write_clickbench_suite(tmp_path / "alone", engines=engines[:1]))
+    first = ("Host C", "64c", alone, 64)
+    assert named in charts.render_clickbench_summary_svg([first, ("Host A", "64c", cached, 64)], "light")
+    with pytest.raises(ValueError, match="default settings.*differs from.*parquet_metadata_cache"):
+        charts.render_clickbench_summary_svg(
+            [first, ("Host A", "64c", cached, 64), ("Host B", "64c", defaults, 64)], "light")
+
 
 def test_summary_panels_must_have_read_the_same_files(tmp_path: Path) -> None:
     def panel(name: str, **hashes) -> tuple:
