@@ -574,6 +574,15 @@ def test_q11_strict_inventory_threshold(tmp_path):
     assert result.to_pydict() == {"ps_partkey": [4, 3], "value": [Decimal("99970.00"), Decimal("10.01")]}
 
 
+def test_opened_scans_and_undeclared_keys_are_only_for_sql_on_parquet(tmp_path: Path):
+    from benchmarks.tpch.eval import run_eval
+
+    for option in ({"open_scans": True}, {"primary_keys": False}):
+        for target in ({"frontend": "plans"}, {"frontend": "sql", "file_format": "vortex"}):
+            with pytest.raises(ValueError, match="need the SQL frontend on Parquet files"):
+                run_eval(tmp_path, **target, **option)
+
+
 def test_retime_dataset_rejects_corrupt_and_escaping_tables(tmp_path: Path):
     from benchmarks.tpch.generate import retime_dataset, sha256_file
     from benchmarks.tpch.spec import TPCH_TABLES

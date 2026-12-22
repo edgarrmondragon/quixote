@@ -53,7 +53,15 @@ from benchmarks.tpch.cpus import (
 )
 
 ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
-QUIXOTE_ENGINES = ("quixote", "quixote-sql", "quixote-sql-vortex")
+# How eval.py runs each Quixote engine. An opened scan keeps its Parquet footers in memory,
+# as other engines do with a metadata cache. No other engine here can use declared keys.
+QUIXOTE_ENGINES = {
+    "quixote": [],
+    "quixote-sql": ["--frontend", "sql"],
+    "quixote-sql-open": ["--frontend", "sql", "--open-scans", "--no-primary-keys"],
+    "quixote-sql-open-keys": ["--frontend", "sql", "--open-scans"],
+    "quixote-sql-vortex": ["--frontend", "sql", "--format", "vortex"],
+}
 ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "acero")
 
 
@@ -75,10 +83,7 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
             "--memory-limit", args.memory_limit, "--query-memory-limit", args.query_memory_limit,
             "--build-dir", _shown(args.build_dir), "--json-out", _shown(out),
         ]
-        if engine != "quixote":
-            cmd.extend(["--frontend", "sql"])
-        if engine == "quixote-sql-vortex":
-            cmd.extend(["--format", "vortex"])
+        cmd.extend(QUIXOTE_ENGINES[engine])
     elif engine == "polars":
         cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_polars.py", *common]
         env["POLARS_MAX_THREADS"] = str(threads)
@@ -109,6 +114,8 @@ def normalize_quixote(out: Path, args: argparse.Namespace, cpus: int | None, *, 
             "io_threads": args.io_threads,
             "memory_limit": args.memory_limit,
             "query_memory_limit": args.query_memory_limit,
+            "open_scans": report.get("open_scans"),
+            "primary_keys": report.get("primary_keys"),
         },
     )
     out.write_text(json.dumps(report, indent=2) + "\n")
@@ -158,6 +165,9 @@ def is_complete_report(path: Path, engine: str, threads: int) -> bool:
     ):
         return False
     if engine == "quixote-sql-vortex" and (report.get("frontend"), report.get("file_format")) != ("sql", "vortex"):
+        return False
+    if engine.startswith("quixote-sql-open") and (
+        report.get("open_scans"), report.get("primary_keys")) != (True, engine == "quixote-sql-open-keys"):
         return False
     if engine in QUIXOTE_ENGINES and summary.get("simd_ok") is not True:
         return False
@@ -282,7 +292,7 @@ def main() -> None:
                              "engine's lower thread counts")
     parser.add_argument("--lock", type=Path, default=None,
                         help="Share the machine: hold this lock file only while queries run, and let other "
-                             "benchmarks that use it run between queries (not for the Quixote engines yet)")
+                             "benchmarks that use it run between queries")
     args = parser.parse_args()
     stop_with_engine()
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
@@ -295,8 +305,6 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     engines = [e.strip() for e in args.engines.split(",") if e.strip()]
     thread_counts = [int(t) for t in args.threads.split(",") if t.strip()]
-    if args.lock and (own := sorted(set(engines) & set(QUIXOTE_ENGINES))):
-        parser.error(f"--lock does not work with {', '.join(own)}")
     cores = physical_cores(args.numa_node) if args.pin == "physical" else []
     if args.pin == "physical" and not cores:
         parser.error(f"NUMA node {args.numa_node} has no allowed physical cores")

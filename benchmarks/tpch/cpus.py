@@ -231,6 +231,6 @@ def turn_environment(lock: Path, limit: float | None, settle_timeout: float) -> 
 
 def turn_totals(report: dict) -> dict[str, float]:
     """Wall time and CPU use summed over a shared run's queries. Other processes' use is only known on Linux."""
-    turns = [q["turn"] for q in report["queries"] if "turn" in q]
+    turns = [q["turn"] for q in report["queries"] if q.get("turn")]
     return {key: round(sum(t[key] for t in turns), 3)
             for key in ("wall_s", "cpu_s", "other_cpu_s") if all(key in t for t in turns)}

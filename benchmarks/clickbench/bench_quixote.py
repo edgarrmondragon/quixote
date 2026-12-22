@@ -29,6 +29,7 @@ import quixote as qe
 from benchmarks import prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
+from benchmarks.tpch.cpus import Turns
 
 
 def _run_once(
@@ -41,6 +42,7 @@ def _run_once(
     query_memory_limit: str,
     spill_dir: Path | None,
     max_spill_bytes: str | int,
+    open_scans: bool = False,
 ) -> tuple[pa.Table, dict]:
     with (
         qe.Runtime(
@@ -52,7 +54,8 @@ def _run_once(
         ) as runtime,
         qe.Session(runtime, query_memory_limit=query_memory_limit) as session,
     ):
-        session.register("hits", hits_path)
+        # An opened scan has parsed its footers before the timer starts.
+        session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
         t0 = time.perf_counter()
         c0 = time.process_time()
         query = session.sql(sql_text)
@@ -93,6 +96,7 @@ def run_benchmark(
     max_spill_bytes: str | int = "64GiB",
     spill_dir: Path | None = None,
     allow_failures: bool = False,
+    open_scans: bool = False,
 ) -> dict:
     if runs < 1:
         raise ValueError(f"runs must be >= 1, got {runs}")
@@ -109,13 +113,15 @@ def run_benchmark(
         hits = harness.hits_parquet_glob(data_dir)
     else:
         raise ValueError(f"unknown file format {file_format!r}")
+    if open_scans and file_format != "parquet":
+        raise ValueError("opened scans need Parquet files")
     qids = query_ids if query_ids is not None else sorted(CLICKBENCH_SPECS)
 
     records: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="clickbench-quixote-spill-") as tmp_spill:
         active_spill = (spill_dir or Path(tmp_spill)).resolve()
         active_spill.mkdir(parents=True, exist_ok=True)
-        for qid in qids:
+        def measure(qid: int) -> dict:
             qname = f"Q{qid:02d}"
             sql_text = query_sql(qid)
             try:
@@ -128,6 +134,7 @@ def run_benchmark(
                     query_memory_limit=query_memory_limit,
                     spill_dir=active_spill,
                     max_spill_bytes=max_spill_bytes,
+                    open_scans=open_scans,
                 )
                 harness.verify_query(
                     data_dir,
@@ -153,6 +160,7 @@ def run_benchmark(
                         query_memory_limit=query_memory_limit,
                         spill_dir=active_spill,
                         max_spill_bytes=max_spill_bytes,
+                        open_scans=open_scans,
                     )
                     samples.append(s)
                 wall_list = [s["wall_ms"] for s in samples]
@@ -160,40 +168,43 @@ def run_benchmark(
                 peak_w = max(s["peak_working_bytes"] for s in samples)
                 peak_sp = max(s["peak_spilled_bytes"] for s in samples)
                 tot_sp = max(s["total_spilled_bytes"] for s in samples)
-                records.append(
-                    {
-                        "query": qname,
-                        "status": "pass",
-                        "rows": warm.num_rows,
-                        "median_ms": med,
-                        "min_ms": round(min(wall_list), 3),
-                        "samples_ms": [round(x, 3) for x in wall_list],
-                        "cpu_ms": round(statistics.median(s["cpu_ms"] for s in samples), 3),
-                        "peak_working_bytes": peak_w,
-                        "peak_spilled_bytes": peak_sp,
-                        "total_spilled_bytes": tot_sp,
-                    }
-                )
                 spill_note = f"  spill={tot_sp / 1024**2:.1f} MiB" if tot_sp else ""
                 print(
                     f"{qname}: median={med:9.1f} ms  peak={peak_w / 1024**2:7.1f} MiB"
                     f"  rows={warm.num_rows}{spill_note}",
                     flush=True,
                 )
+                return {
+                    "query": qname,
+                    "status": "pass",
+                    "rows": warm.num_rows,
+                    "median_ms": med,
+                    "min_ms": round(min(wall_list), 3),
+                    "samples_ms": [round(x, 3) for x in wall_list],
+                    "cpu_ms": round(statistics.median(s["cpu_ms"] for s in samples), 3),
+                    "peak_working_bytes": peak_w,
+                    "peak_spilled_bytes": peak_sp,
+                    "total_spilled_bytes": tot_sp,
+                }
             except Exception as exc:
                 if not allow_failures:
                     raise
-                records.append(
-                    {
-                        "query": qname,
-                        "status": "fail",
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
-                )
                 print(f"{qname}: FAIL ({type(exc).__name__}: {exc})", flush=True)
+                return {
+                    "query": qname,
+                    "status": "fail",
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+
+        turns = Turns.from_environment()
+        for qid in qids:
+            with turns.query() as turn:
+                record = measure(qid)
+            records.append({**record, "turn": turn} if turn else record)
+        turns.end()
 
     return harness.build_report(
-        engine="quixote-sql-vortex" if file_format == "vortex" else "quixote-sql",
+        engine="quixote-sql-vortex" if file_format == "vortex" else "quixote-sql-open" if open_scans else "quixote-sql",
         version=qe.__version__,
         data_dir=data_dir,
         threads=threads,
@@ -205,6 +216,7 @@ def run_benchmark(
             "query_memory_limit": query_memory_limit,
             "max_spill_bytes": max_spill_bytes,
             "warmup": warmup,
+            "open_scans": open_scans,
         },
     )
 
@@ -213,6 +225,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--format", choices=("parquet", "vortex"), default="parquet")
+    parser.add_argument("--open-scans", action="store_true",
+                        help="Register an opened scan, whose footers stay in memory, and not the paths")
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--io-threads", type=int, default=4)
     parser.add_argument("--runs", type=int, default=3)
@@ -245,6 +259,7 @@ def main() -> None:
         max_spill_bytes=args.max_spill_bytes,
         spill_dir=args.spill_dir,
         allow_failures=args.allow_failures,
+        open_scans=args.open_scans,
     )
     harness.write_report(report, args.out)
     summary = report["summary"]

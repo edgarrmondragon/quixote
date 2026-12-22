@@ -169,6 +169,23 @@ def test_suite_is_complete_report_rejects_failed_or_unnormalized(tmp_path: Path)
     assert not suite.is_complete_report(raw_eval, "quixote", 8)
 
 
+def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: Path):
+    from benchmarks.tpch.suite import is_complete_report
+
+    path = tmp_path / "report.json"
+    report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False,
+              "summary": {"passed": 22, "failed": 0, "simd_ok": True}}
+    accepted = {}
+    for engine in ("quixote-sql-open", "quixote-sql-open-keys"):
+        for keys in (False, True):
+            path.write_text(json.dumps({**report, "engine": engine, "primary_keys": keys}))
+            accepted[engine, keys] = is_complete_report(path, engine, 8)
+    assert accepted == {("quixote-sql-open", False): True, ("quixote-sql-open", True): False,
+                        ("quixote-sql-open-keys", False): False, ("quixote-sql-open-keys", True): True}
+    path.write_text(json.dumps({**report, "engine": "quixote-sql-open", "open_scans": False}))
+    assert not is_complete_report(path, "quixote-sql-open", 8)
+
+
 def test_suite_validate_resume_manifest_rejects_mixed_provenance():
     from benchmarks.tpch import suite
 

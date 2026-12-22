@@ -34,10 +34,12 @@ from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch.cpus import core_count, default_thread_counts  # noqa: E402
 
 ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
-SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", *CONFIGURATIONS, "acero")
+SUMMARY_ENGINES = ("quixote", "quixote-sql", "quixote-sql-open", "quixote-sql-open-keys", "polars", *CONFIGURATIONS, "acero")
 NAMES = {
     "quixote": "Quixote",
     "quixote-sql": "Quixote (SQL)",
+    "quixote-sql-open": "Quixote (SQL, opened scans, no keys)",
+    "quixote-sql-open-keys": "Quixote (SQL, opened scans)",
     "polars": "Polars",
     **{name: config.label for name, config in CONFIGURATIONS.items()},
     "acero": "Acero",

@@ -48,10 +48,11 @@ from benchmarks.tpch.harness import dataset_origin
 from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
 
 DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
-QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-vortex")
+QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-open", "quixote-sql-vortex")
 ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS)
 NAMES = {
     "quixote-sql": "Quixote (SQL)",
+    "quixote-sql-open": "Quixote (SQL, opened scan)",
     "quixote-sql-vortex": "Quixote (SQL, Vortex)",
     **{name: config.label for name, config in CONFIGURATIONS.items()},
 }
@@ -81,6 +82,8 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
         ]
         if engine == "quixote-sql-vortex":
             cmd.extend(["--format", "vortex"])
+        if engine == "quixote-sql-open":
+            cmd.append("--open-scans")
     elif engine in CONFIGURATIONS:
         config = CONFIGURATIONS[engine]
         cmd = ["uv", "run", "--no-project", f"benchmarks/clickbench/bench_{config.engine}.py", *common, *config.flags]
@@ -291,7 +294,7 @@ def main() -> None:
     parser.add_argument("--run-timeout", type=float, default=None)
     parser.add_argument("--lock", type=Path, default=None,
                         help="Share the machine: hold this lock file only while queries run, and let other "
-                             "benchmarks that use it run between queries (not for the Quixote engines yet)")
+                             "benchmarks that use it run between queries")
     args = parser.parse_args()
     stop_with_engine()
 
@@ -305,8 +308,6 @@ def main() -> None:
     qids = harness.parse_queries(args.queries)
     selected_qids = qids if qids is not None else sorted(CLICKBENCH_SPECS)
     expected_queries = [f"Q{qid:02d}" for qid in selected_qids]
-    if args.lock and (own := sorted(set(engines) & set(QUIXOTE_ENGINES))):
-        parser.error(f"--lock does not work with {', '.join(own)}")
     cores = physical_cores(args.numa_node) if args.pin == "physical" else []
     if args.pin == "physical" and not cores:
         parser.error(f"NUMA node {args.numa_node} has no allowed physical cores")
@@ -373,7 +374,8 @@ def main() -> None:
                 expected_runs=args.runs,
                 expected_dataset=data_manifest["dataset"],
                 expected_rows=data_manifest["rows"],
-                expected_settings=quixote_settings if engine in QUIXOTE_ENGINES else None,
+                expected_settings=({**quixote_settings, "open_scans": engine == "quixote-sql-open"}
+                                   if engine in QUIXOTE_ENGINES else None),
                 manifest_runs=manifest.get("runs") or [],
                 allow_failures=args.allow_failures,
             ):
