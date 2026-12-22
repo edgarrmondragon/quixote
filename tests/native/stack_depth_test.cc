@@ -206,12 +206,14 @@ void ReleaseTest() {
 }
 
 void StackLeftTest() {
+  // A system may round the size up or put its own data on the stack.
   const size_t left = detail::StackLeft();
-  CHECK(left < kSmallStack && left > kSmallStack / 2);
+  if (left > kSmallStack * 5 / 4 || left < kSmallStack / 2) std::fprintf(stderr, "%zu bytes of stack left\n", left);
+  CHECK(left <= kSmallStack * 5 / 4 && left >= kSmallStack / 2);
   detail::CheckStack();
   bool thrown = false;
   try {
-    detail::CheckStack(kSmallStack / detail::kStackPerLevel);
+    detail::CheckStack(2 * kSmallStack / detail::kStackPerLevel);
   } catch (const EngineError& e) {
     thrown = e.code() == ErrorCode::Invalid && IsDepthError(e.what());
   }
