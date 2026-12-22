@@ -481,6 +481,16 @@ bool ScopeHas(const std::vector<ColumnRef>& cols, const ExprAst& ast) {
   return false;
 }
 
+// Reports why `ast` names no column of `cols`.
+static void FailToResolve(const std::vector<ColumnRef>& cols, const ExprAst& ast) {
+  const auto fq = detail::FoldAscii(ast.qualifier);
+  if (!fq.empty() && std::ranges::find(cols, fq, &ColumnRef::folded_qualifier) == cols.end() &&
+      std::ranges::find(cols, fq, &ColumnRef::folded_name) != cols.end()) {
+    (void)ResolveColumn(cols, "", ast.qualifier, ast.pos);  // s.f where two columns are called s
+  }
+  (void)ResolveColumn(cols, ast.qualifier, ast.text, ast.pos);
+}
+
 void RefuseOuterRead(const PlannerState& st, const ExprAst& ast, const std::vector<ColumnRef>& own) {
   if (ast.kind != ExprKind::Column || ScopeHas(own, ast)) return;
   for (size_t i = st.outer_scopes.size(); i-- > 0;) {
@@ -536,7 +546,7 @@ void BindOuterRefsToPhysical(ExprAst& ast, const std::vector<ColumnRef>& inner_c
         return;
       }
     }
-    (void)ResolveColumn(outer_cols, ast.qualifier, ast.text, ast.pos, false);  // ambiguous in the outer scope
+    FailToResolve(outer_cols, ast);  // ambiguous in the outer scope
     return;
   }
   for (auto& a : ast.args) BindOuterRefsToPhysical(a, inner_cols, outer_cols);
@@ -2085,7 +2095,7 @@ BoundVal BindExprNode(PlannerState& st, const ExprAst& ast, const std::vector<Co
           return {LitTicks(st.statement_time_us, Type::TimestampUtc()), Type::TimestampUtc(), false, nullptr};
         RefuseOuterRead(st, ast, cols);
         // Trigger exact diagnostic (ambiguous vs unknown).
-        (void)ResolveColumn(cols, ast.qualifier, ast.text, ast.pos, false);
+        FailToResolve(cols, ast);
       }
       return BindColumnRef(st, *c, expected_type);
     }

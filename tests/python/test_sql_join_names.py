@@ -132,6 +132,17 @@ def test_subquery_in_on_reads_its_own_join(session, db, before, condition):
     assert rows and [tuple(r.values()) for r in pa.table(session.sql(sql).collect()).to_pylist()] == rows
 
 
+# WHERE used to pass the condition to the one table whose s has fields.
+@pytest.mark.parametrize("clauses", [
+    "WHERE s.f > 1", "WHERE s.f > n.k", "WHERE s.f IN (SELECT k FROM u)", "WHERE EXISTS (SELECT 1 FROM u WHERE u.k = s.f)",
+    "GROUP BY b.k HAVING max(s.f) > 1", "ORDER BY s.f",
+])
+@pytest.mark.parametrize("other", ["x AS s", "struct_pack(g := x) AS s"])
+def test_field_of_an_ambiguous_column_is_refused_in_every_clause(session, clauses, other):
+    with pytest.raises(ValueError, match="ambiguous column reference: s"):
+        session.sql(f"SELECT b.k FROM b JOIN (SELECT k, {other} FROM a) n ON n.k = b.k {clauses}")
+
+
 # The types differ, so this equality is an expression and not a plain key.
 def test_condition_in_on_and_where_is_one_join_key(session):
     one = "SELECT n.k FROM (SELECT CAST(k AS INTEGER) AS k FROM a) n JOIN b ON n.k = b.k"
@@ -171,5 +182,5 @@ def test_current_date_in_on(session, db, tables, rows):
 def test_field_of_an_ambiguous_column_is_refused(session, tables):
     with pytest.raises(ValueError, match="ambiguous column reference: s"):
         session.sql(f"SELECT n.k FROM {tables.format(on='s.f > 1')}")
-    with pytest.raises((ValueError, NotImplementedError), match="s.f"):
+    with pytest.raises((ValueError, NotImplementedError), match="'s.f' in ON|ambiguous column reference: s"):
         session.sql(f"SELECT n.k FROM {tables.format(on='EXISTS (SELECT 1 FROM u WHERE u.k < s.f)')}")

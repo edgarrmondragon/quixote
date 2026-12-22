@@ -648,10 +648,11 @@ void CollectLeafDeps(const ExprAst& ast, const std::vector<Relation>& leaves, st
       }
     }
     // Mirror BindExpr's struct-field fallback (struct_col.field) when no table-qualified column matched.
+    // A column of that name without fields counts as well: with one that has them it is ambiguous.
     if (deps.size() == before && !fq.empty()) {
       for (size_t i = 0; i < leaves.size(); ++i) {
         for (const auto& c : leaves[i].columns) {
-          if (c.folded_name == fq && c.type.id() == TypeId::kStruct) {
+          if (c.folded_name == fq) {
             deps.insert(i);
             break;
           }
