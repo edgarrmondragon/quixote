@@ -2007,7 +2007,10 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     }
     for (auto& group : groups_) group.state->MaterializeDistinct();
     if (KeysComeOnce()) {
-      for (auto& group : groups_) group.state->ExpandOrderedSums();
+      for (auto& group : groups_) {
+        group.state->ExpandOrderedSums();
+        group.state->DropLookup();
+      }
       PublishDisjointGroups();
       return;
     }
@@ -2051,7 +2054,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       // context busy while the others wait. Spread its tuples by all of their
       // keys. The next stage adds up its counts.
       std::pmr::vector<uint32_t> sample(resource_.get());
-      for (const auto& group : groups_) group.state->SamplePrefixes(prefix_->keys.size(), 128, sample);
+      const auto step = std::max<size_t>(1, rows / (128 * groups_.size()));
+      for (const auto& group : groups_) group.state->SamplePrefixes(prefix_->keys.size(), step, sample);
       std::ranges::sort(sample);
       auto& heavy = parallel_merge_->heavy;
       for (size_t i = 0; i < sample.size();) {

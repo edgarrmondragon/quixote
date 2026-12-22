@@ -238,67 +238,84 @@ void DistinctPrefixStreamClosedEarly() {
   CHECK(groups > 0);
 }
 
-// One key, the null one, holds most rows, or no key does. The tuples of a large key spread over
-// several partitions. Each partition counts some of them and the counts must add up. The keys and
-// values are integers or texts, which decides whether a tuple is packed, hashed or partitioned.
+// One key, the null one, holds most rows, or 40 keys hold the same number, or most keys come once.
+// The tuples of a large key spread over several partitions. Each partition counts some of them and
+// the counts must add up. The types decide whether a tuple is packed, hashed or partitioned.
 void DistinctCountsOfSkewedKeys() {
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
-  const Schema schema{{{"k", Type::Int64, true, {}}, {"x", Type::Int64, true, {}}}, {}};
-  constexpr int64_t rows = 40000;
-  struct Case { bool skewed, text_key, text_value; int64_t offset; };
-  const auto run = [&](const Case& c) {
-    std::vector<Batch> input;
-    std::map<Cell, std::set<Cell>> tuples;
-    for (int64_t begin = 0; begin < rows; begin += 1000) {
-      std::vector<Cell> k, x;
-      for (int64_t i = begin; i < begin + 1000; ++i) {
-        k.push_back(c.skewed && i % 10 < 7 ? Cell{} : Cell{i % 40});
-        // One value in nine is null, and all of key 39. One in eight repeats an earlier one.
-        x.push_back(i % 9 == 0 || i % 40 == 39 ? Cell{} : Cell{c.offset + (i % 8 == 0 ? i / 80 * 40 + i % 40 : i)});
-        tuples[k.back()].insert(x.back());
-      }
-      input.push_back(FixtureBatch(schema, {k, x}));
-    }
-    std::vector<std::vector<std::string>> values, all;
-    for (const auto& [key, found] : tuples) {
-      const auto name = !key ? "<NULL>" : (c.text_key ? "S:" : "I:") + std::to_string(*key);
-      values.push_back({name, "I:" + std::to_string(found.size() - found.count(Cell{}))});
-      all.push_back({name, "I:" + std::to_string(found.size())});
-    }
-    std::sort(values.begin(), values.end());
-    std::sort(all.begin(), all.end());
-    // Texts must be in the input: an expression as a key is not packed.
-    auto writer = MakeTestRuntime({1, 1, 64 << 20});
-    Session texts(writer, 64 << 20);
-    const auto table = texts.FromTable(Table::FromBatches(schema, std::move(input)))
-        .Select({c.text_key ? Col("k").Cast(Type::Utf8).Alias("k") : Col("k"),
-                 c.text_value ? Col("x").Cast(Type::Utf8).Alias("x") : Col("x")}).Collect();
-    for (const bool spill : {false, true}) {
-      const auto spill_dir = MakeTestDirectory("quixote-skewed-counts-spill");
-      {
-        auto runtime = MakeTestRuntime({4, 1, 256 << 20, spill ? spill_dir : ""});
-        // The larger limit is small enough that the skewed key fills more than one partition.
-        Session session(runtime, spill ? 3 << 20 : 96 << 20);
-        const auto distinct = session.FromTable(table).GroupBy({Col("k"), Col("x")}, {});
-        CHECK(SortedTextRows(distinct.GroupBy({Col("k")}, {Col("x").Count()}).Collect({.max_contexts = 4})) == values);
-        CHECK(SortedTextRows(distinct.GroupBy({Col("k")}, {CountRows()}).Collect({.max_contexts = 4})) == all);
-        const auto stats = runtime->stats();
-        CHECK((stats.total_spilled_bytes > 0) == spill);
-        CHECK(stats.working_live_bytes == 0 && stats.active_reserved_bytes == 0 && stats.spilled_bytes == 0);
-      }
-      std::filesystem::remove_all(spill_dir);
-    }
-  };
+  const Schema schema{{{"k", Type::Int64, true, {}}, {"x", Type::Int64, true, {}}, {"y", Type::Int64, true, {}}}, {}};
+  enum class Keys { Skewed, Even, Many };
+  // COUNT(x) and COUNT(*) over the distinct (k, x), and COUNT(x) and COUNT(y) over (k, x, y).
+  using Counts = std::array<int64_t, 4>;
+  struct Types { bool text_key, text_value; int64_t offset = 0; size_t pad = 0; };
   auto& activation = quixote::detail::PartitionedGroupingActivationGroups();
   const size_t saved = activation;
-  for (const size_t groups : {size_t{0}, size_t{16}}) {
-    activation = groups;
-    for (const bool skewed : {true, false}) {
-      run({skewed, true, false, 0});
-      run({skewed, true, false, int64_t{1} << 40});
-      run({skewed, false, false, 0});
-      run({skewed, true, true, 0});
+  for (const auto keys : {Keys::Skewed, Keys::Even, Keys::Many}) {
+    const int64_t rows = keys == Keys::Even ? 12000 : 40000;
+    std::vector<Batch> input;
+    std::map<Cell, Counts> counts;
+    std::set<std::tuple<Cell, Cell>> pairs;
+    std::set<std::tuple<Cell, Cell, Cell>> triples;
+    for (int64_t begin = 0; begin < rows; begin += 1000) {
+      std::vector<Cell> k, x, y;
+      for (int64_t i = begin; i < begin + 1000; ++i) {
+        k.push_back(keys == Keys::Many ? Cell{i % 36000} : keys == Keys::Skewed && i % 10 < 7 ? Cell{} : Cell{i % 40});
+        // One value in nine is null, and all of key 39. One in eight repeats an earlier one.
+        x.push_back(i % 9 == 0 || i % 40 == 39 ? Cell{} : Cell{i % 8 == 0 ? i / 80 * 40 + i % 40 : i});
+        y.push_back(i % 5 ? Cell{i % 3} : Cell{});
+        auto& count = counts[k.back()];
+        if (pairs.emplace(k.back(), x.back()).second) { count[0] += x.back().has_value(); ++count[1]; }
+        if (triples.emplace(k.back(), x.back(), y.back()).second) { count[2] += x.back().has_value(); count[3] += y.back().has_value(); }
+      }
+      input.push_back(FixtureBatch(schema, {k, x, y}));
     }
+    const auto run = [&](const Types& types) {
+      std::array<std::vector<std::vector<std::string>>, 4> expected;
+      for (const auto& [key, count] : counts)
+        for (size_t n = 0; n < count.size(); ++n)
+          expected[n].push_back({!key ? "<NULL>" : (types.text_key ? "S:" : "I:") + std::to_string(*key), "I:" + std::to_string(count[n])});
+      for (auto& answer : expected) std::sort(answer.begin(), answer.end());
+      // Texts must be in the input: an expression as a key is not packed.
+      auto writer = MakeTestRuntime({1, 1, 256 << 20});
+      Session texts(writer, 192 << 20);
+      auto value = types.text_value ? Col("x").Cast(Type::Utf8) : Col("x").Add(Lit(types.offset));
+      if (types.pad) value = value.Concat(LitUtf8(std::string(types.pad, 'x')));
+      const auto table = texts.FromTable(Table::FromBatches(schema, input))
+          .Select({types.text_key ? Col("k").Cast(Type::Utf8).Alias("k") : Col("k"), value.Alias("x"), Col("y")}).Collect();
+      for (const bool spill : {false, true}) {
+        const auto spill_dir = MakeTestDirectory("quixote-skewed-counts-spill");
+        {
+          auto runtime = MakeTestRuntime({4, 1, 256 << 20, spill ? spill_dir : ""});
+          // The limit of 96 MiB is small enough that the skewed key fills more than one partition.
+          // With 16 MiB the partitions on disk are read back in parallel.
+          Session session(runtime, !spill ? 96 << 20 : types.pad ? 16 << 20 : rows / 10'000 << 20);
+          for (const size_t groups : {size_t{0}, size_t{16}}) {
+            if (groups && (types.offset || types.pad)) continue;
+            activation = groups;
+            const auto count = [&](std::vector<Expr> distinct, Expr counted) {
+              // A source is read by all four contexts. A table of this size would have two.
+              return SortedTextRows(session.FromSource(std::make_shared<BatchesSource>(table)).GroupBy(distinct, {})
+                                        .GroupBy({Col("k")}, {counted.Alias("n")}).Collect({.max_contexts = 4}));
+            };
+            CHECK(count({Col("k"), Col("x")}, Col("x").Count()) == expected[0]);
+            CHECK((runtime->stats().total_spilled_bytes > 0) == spill);
+            if (types.pad || types.offset || (spill && !types.text_key)) continue;
+            CHECK(count({Col("k"), Col("x")}, CountRows()) == expected[1]);
+            if (spill || !types.text_key || keys == Keys::Many) continue;
+            CHECK(count({Col("k"), Col("x"), Col("y")}, Col("x").Count()) == expected[2]);
+            CHECK(count({Col("k"), Col("x"), Col("y")}, Col("y").Count()) == expected[3]);
+          }
+          const auto stats = runtime->stats();
+          CHECK(stats.working_live_bytes == 0 && stats.active_reserved_bytes == 0 && stats.spilled_bytes == 0);
+        }
+        std::filesystem::remove_all(spill_dir);
+      }
+    };
+    run({true, false});
+    if (keys == Keys::Many) run({true, true, 0, 400});
+    if (keys != Keys::Skewed) continue;
+    run({false, false});
+    run({true, false, int64_t{1} << 40});
   }
   activation = saved;
 #endif
@@ -2607,38 +2624,55 @@ void RepeatedKeysShareAStagedRow() {
   }
 }
 
+#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
 // The tuples of a partition are counted some at a time. Each call goes on where the last one ended.
+// If nearly every tuple has a key of its own, the first call stops and the tuples stay.
 void PartitionCountsItsTuplesInSteps() {
   using namespace quixote::detail;
-  const Schema schema{{{"k", Type::Int64, true, {}}, {"x", Type::Int64, true, {}}}, {}};
+  const Schema schema{{{"k", Type::Utf8, true, {}}, {"x", Type::Int64, true, {}}}, {}};
   const auto tuples = BindGroupBy(BindInput(schema), {Col("k"), Col("x")}, {});
   const auto count = BindGroupBy(tuples, {Col("k")}, {Col("x").Count()});
-  auto budget = std::make_shared<QueryBudget>(std::make_shared<MemoryLedger>(), 4 << 20);
-  BudgetResource resource(budget);
-  RadixGroupState radix(&resource, &resource, budget, tuples, 1, 16, 64, 64 << 10);
-  KernelScratch scratch(&resource);
-  std::vector<Cell> k, x;
-  for (int64_t i = 0; i < 900; ++i) {
-    k.push_back(i % 3 ? Cell{i % 3} : Cell{});
-    x.push_back(i < 3 ? Cell{} : Cell{i / 2});
+  for (const int64_t keys : {3, 900}) {
+    const auto ledger = std::make_shared<MemoryLedger>();
+    auto budget = std::make_shared<QueryBudget>(ledger, 8 << 20);
+    std::map<std::string, int64_t> counts;
+    {
+      BudgetResource resource(budget);
+      RadixGroupState radix(&resource, &resource, budget, tuples, 1, 16, 64, 64 << 10);
+      KernelScratch scratch(&resource);
+      std::vector<std::string> names;
+      std::vector<Cell> x;
+      for (int64_t i = 0; i < 900; ++i) {
+        names.push_back("key " + std::to_string(i % keys));
+        x.push_back(i < 3 ? Cell{} : Cell{i / 2});
+      }
+      const auto text = MakeStrings(budget, 900, 4, [&](size_t i) -> StringValue { return i % keys ? StringValue(names[i]) : std::nullopt; });
+      const auto numbers = FixtureBatch(Schema{{schema.fields[1]}, {}}, {x});
+      const std::array columns{text, Columns(numbers)[0]};
+      CHECK(radix.ScatterBatch(0, scratch, columns, 0, 900, {}, 0).empty());
+      radix.FinishWorkerFlush(0);
+      size_t calls = 0;
+      for (size_t p = 0; p < radix.num_partitions(); ++p) {
+        while (!radix.DrainPartitionFinal(p)) {}
+        do { ++calls; } while (!radix.CountPrefixes(p, count, 10));
+        const auto& state = radix.targets()[p].state;
+        if (!state) continue;
+        const bool counted = &state->plan == &count;
+        CHECK(counted == (keys == 3) && (!counted || state->size() <= 3));
+        const auto rows = SortedTextRows(Table::FromBatches(count.schema,
+            {counted ? ReduceGroups(budget, &resource, count, *state, 0, state->size())
+                     : ReduceTuples(budget, &resource, count, *state, 0, state->size())}));
+        for (const auto& row : rows) counts[row[0]] += std::stoll(row[1].substr(2));
+      }
+      CHECK(keys == 3 ? calls > 2 * radix.num_partitions() : calls == radix.num_partitions());
+    }
+    CHECK(ledger->stats().working_live_bytes == 0);
+    // The first three rows have no value.
+    CHECK(counts.size() == size_t(keys) && counts["<NULL>"] == 900 / keys - 1 && counts["S:key 2"] == 900 / keys - 1);
+    CHECK(counts[keys == 3 ? "S:key 1" : "S:key 899"] == (keys == 3 ? 299 : 1));
   }
-  CHECK(radix.ScatterBatch(0, scratch, Columns(FixtureBatch(schema, {k, x})), 0, 900, {}, 0).empty());
-  radix.FinishWorkerFlush(0);
-  std::map<Cell, int64_t> counts;
-  size_t calls = 0;
-  for (size_t p = 0; p < radix.num_partitions(); ++p) {
-    while (!radix.DrainPartitionFinal(p)) {}
-    do { ++calls; } while (!radix.CountPrefixes(p, count, 10));
-    const auto& state = radix.targets()[p].state;
-    if (!state) continue;
-    CHECK(state->size() <= 3);
-    for (const auto& row : SortedRows(Table::FromBatches(count.schema,
-             {ReduceGroups(budget, &resource, count, *state, 0, state->size())}))) counts[row[0]] += *row[1];
-  }
-  CHECK(calls > 2 * radix.num_partitions());
-  // Every key has 300 rows. One of them has no value.
-  CHECK((counts == std::map<Cell, int64_t>{{{}, 299}, {1, 299}, {2, 299}}));
 }
+#endif
 
 // A Float64 cell as SortedTextRows writes it: its bits.
 std::string FloatCell(double value) { return "F:" + std::to_string(std::bit_cast<int64_t>(value)); }
@@ -3601,6 +3635,10 @@ int main(int argc, char** argv) {
       DistinctFinalTaskClaimAndResume();
       return 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "distinct-counts") {
+      DistinctCountsOfSkewedKeys();
+      return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "distinct-sums") {
       DistinctSumsAndAveragesSplitAndSpilled();
       return 0;
@@ -3614,7 +3652,9 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "partitions") {
       PartitionThatFillsFasterThanItDrainsIsGroupedByItsContext();
       RepeatedKeysShareAStagedRow();
+#if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
       PartitionCountsItsTuplesInSteps();
+#endif
       StagedRowsCompareWholeKeys();
       RowsWithTwoValidityBytesAreNotMerged();
       StagedRowsSplitBeforeTheyOverflow();
@@ -3665,7 +3705,6 @@ int main(int argc, char** argv) {
       MergeAcrossManyContexts();
       SpillAtGroupMerge();
       DistinctPrefixStreamClosedEarly();
-      DistinctCountsOfSkewedKeys();
       MergeInputsFreedBeforeOutput();
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
       AppendedGroupsMergeToOnePerKey();

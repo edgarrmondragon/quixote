@@ -1349,8 +1349,7 @@ uint32_t GroupState::PartitionHash(std::span<const int64_t> keys, std::span<cons
   return hash;
 }
 
-void GroupState::SamplePrefixes(size_t prefix, size_t samples, std::pmr::vector<uint32_t>& hashes) const {
-  const auto step = std::max<size_t>(1, size() / samples);
+void GroupState::SamplePrefixes(size_t prefix, size_t step, std::pmr::vector<uint32_t>& hashes) const {
   for (size_t i = 0; i < size(); i += step) {
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
     if (i >= hashes_.size()) {

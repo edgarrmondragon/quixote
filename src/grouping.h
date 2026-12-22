@@ -305,8 +305,8 @@ class GroupState {
   // those keys is in `heavy`: then all of their keys decide.
   void Partition(std::size_t begin, std::size_t count, Buckets&, size_t prefix = 0,
                  std::span<const uint32_t> heavy = {}) const;
-  // Hashes of the first `prefix` keys, for `samples` rows at even distances.
-  void SamplePrefixes(size_t prefix, size_t samples, std::pmr::vector<uint32_t>& hashes) const;
+  // Adds the hashes of the first `prefix` keys of every `step`th row.
+  void SamplePrefixes(size_t prefix, size_t step, std::pmr::vector<uint32_t>& hashes) const;
   size_t PackedRows() const {
 #if defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
     return 0;

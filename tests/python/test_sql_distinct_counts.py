@@ -6,7 +6,8 @@ import pytest
 import quixote as qe
 from runtime_factory import make_runtime
 
-ROWS = 12_000
+# A table is read by one context for each 32,768 rows. One context alone takes another path.
+ROWS = 99_000
 
 
 def keyed_rows(shape):
@@ -14,7 +15,7 @@ def keyed_rows(shape):
     for i in range(ROWS):
         key = {"one": 0 if i % 10 < 7 else i % 50, "few": i % 4 if i % 10 < 8 else i % 200, "even": i % 50,
                "many": i % (ROWS // 3)}[shape]
-        yield key, None if i % 11 == 0 else i * 7919 % 9001, i % 13
+        yield key, None if i % 11 == 0 else i * 7919 % 90_001, i % 13
 
 
 def expected(shape):
@@ -23,10 +24,10 @@ def expected(shape):
         values[f"key {key}"].add(value)
         others[f"key {key}"].add(other)
         totals[f"key {key}"] += other
-    return {k: (len(values[k] - {None}), len(others[k]), totals[k]) for k in values}
+    return {k: (len(values[k] - {None}), len(others[k]), totals[k], len(values[k])) for k in values}
 
 
-@pytest.fixture(params=[(shape, required) for shape in ("one", "few", "even", "many") for required in (True, False)],
+@pytest.fixture(scope="module", params=[(shape, required) for shape in ("one", "few", "even", "many") for required in (True, False)],
                 ids=lambda p: f"{p[0]}-{'required' if p[1] else 'nullable'}")
 def counted(request):
     # A column without nulls may be declared either way, and the plan may depend on it.
@@ -38,6 +39,7 @@ def counted(request):
     with make_runtime(cpu_threads=4) as runtime, qe.Session(runtime) as session:
         session.register("t", pa.Table.from_batches(table.to_batches(max_chunksize=500)))
         yield session, expected(shape)
+        assert runtime.stats()["working_live_bytes"] == 0
 
 
 def answer(session, sql):
@@ -49,10 +51,8 @@ def answer(session, sql):
 def test_one_distinct_count(counted):
     session, want = counted
     assert answer(session, "SELECT k, COUNT(DISTINCT v) FROM t GROUP BY k") == {k: w[:1] for k, w in want.items()}
-    # Each key also has the value -1 for its nulls, if it has any.
-    full = answer(session, "SELECT k, COUNT(DISTINCT \"full\") - COUNT(DISTINCT CASE WHEN \"full\" < 0 THEN 1 END) "
-                           "FROM t GROUP BY k")
-    assert full == {k: w[:1] for k, w in want.items()}
+    # This column has -1 in place of each null, so it counts one more for the keys that have any.
+    assert answer(session, "SELECT k, COUNT(DISTINCT \"full\") FROM t GROUP BY k") == {k: w[3:] for k, w in want.items()}
 
 
 def test_several_distinct_counts_and_a_sum(counted):
@@ -65,8 +65,8 @@ def test_several_distinct_counts_and_a_sum(counted):
 
 def test_distinct_count_with_having_order_and_limit(counted):
     session, want = counted
-    assert answer(session, "SELECT k, COUNT(DISTINCT v) FROM t GROUP BY k HAVING COUNT(DISTINCT v) > 60") == {
-        k: w[:1] for k, w in want.items() if w[0] > 60}
+    assert answer(session, "SELECT k, COUNT(DISTINCT v) FROM t GROUP BY k HAVING COUNT(DISTINCT v) > 400") == {
+        k: w[:1] for k, w in want.items() if w[0] > 400}
     some = answer(session, "SELECT k, COUNT(DISTINCT v) FROM t GROUP BY k LIMIT 7")
     assert len(some) == 7 and all(want[k][:1] == n for k, n in some.items())
     ordered = pa.table(session.sql("SELECT k, COUNT(DISTINCT v) AS n FROM t GROUP BY k ORDER BY n DESC, k LIMIT 9")
