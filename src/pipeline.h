@@ -119,6 +119,10 @@ struct OutputState {
   // Set before the first batch if the rows are complete groups already, by the
   // keys of the next stage. It then passes them on.
   std::atomic<bool> keys_once{false};
+  // The consumer takes rows in any order and does not read ordinals, so a scan
+  // may combine batches. Off unless the consumer says so: a sort places batches
+  // by their ordinals and would return combined ones in the wrong order.
+  bool accepts_gathered = false;
   size_t consumer = SIZE_MAX;
   std::optional<Table> table;
   // Fixed before execution; private sink storage is never handed to a caller.
