@@ -268,6 +268,8 @@ class GroupState {
                     std::pmr::vector<uint64_t>& tuples);
   void CountPackedPrefixes(std::span<uint64_t> tuples, size_t tuple_width);
   void CountPrefixes(const GroupState& distinct, size_t begin, size_t end);
+  // After CountPrefixes of some tuples: how many prefixes all of them may have.
+  uint64_t EstimatePrefixes() const;
   uint32_t PartitionHash(std::span<const int64_t> keys, std::span<const uint8_t> valid) const;
   bool AccumulateNarrowSum(std::span<const Column>, uint64_t begin, uint64_t count, bool filtered);
   void ExpandOrderedSums();

@@ -1208,15 +1208,14 @@ bool RadixGroupState::CountPrefixes(size_t p, const BoundPlan& count, size_t max
     part.counts = std::allocate_shared<GroupState>(allocator, table_resource_, count, &*target.key_storage);
   }
   const bool first = !part.counted;
-  const auto end = std::min(tuples.size(), part.counted + (first ? std::min<size_t>(max_rows, 2048) : max_rows));
+  const auto rows = first ? std::min(max_rows, std::max<size_t>(2048, tuples.size() / 32)) : max_rows;
+  const auto end = std::min(tuples.size(), part.counted + rows);
   part.counts->CountPrefixes(tuples, part.counted, end);
   part.counted = end;
   if (end < tuples.size()) {
-    // Two tuples share one of p equally large prefixes with a chance of 1/p, so
-    // n tuples have about n * n / 2p that repeat one. Fewer than for half as
-    // many prefixes as tuples, and the counts would not be worth their cost.
-    const uint64_t repeats = end - part.counts->size();
-    if (!first || repeats * tuples.size() >= uint64_t{end} * end) return false;
+    // To count a tuple here takes about a quarter of the time that the next
+    // stage needs for a row. So the counts must save it a quarter of its rows.
+    if (!first || part.counts->EstimatePrefixes() <= tuples.size() - tuples.size() / 4) return false;
   } else {
     // Both states use the partition's arena, so the intern IDs stay good.
     part.counts->strings = std::move(tuples.strings);

@@ -849,6 +849,17 @@ void GroupState::CountPrefixes(const GroupState& distinct, size_t begin, size_t 
   }
 }
 
+// Chao's estimate from the prefixes seen once and twice. A few prefixes with
+// many tuples do not change it, unlike the share of tuples that repeat one.
+uint64_t GroupState::EstimatePrefixes() const {
+  uint64_t once = 0, twice = 0;
+  for (const auto& counted : accumulators_) {
+    once += counted.count <= 1;
+    twice += counted.count == 2;
+  }
+  return size() + once * once / (2 * std::max<uint64_t>(1, twice));
+}
+
 // All rows from this source range have arrived. Monotonic compact keys make
 // its interior final. Keep both boundaries for keys split across row groups.
 void GroupState::PruneOrderedRange(size_t begin, const SumFilter& filter) {
