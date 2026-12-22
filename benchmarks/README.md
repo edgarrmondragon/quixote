@@ -48,6 +48,10 @@ tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
   clickhouse-common-static-26.11.1.2942/usr/bin/clickhouse
 ```
 
+Temporary files of all engines go to `build/tmp`, because `/tmp` is in memory on many
+systems. Set `TMPDIR` for another place. When you start a runner without a suite, set
+it too if a query may not fit in memory.
+
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
 same lock file to every benchmark on it:
 

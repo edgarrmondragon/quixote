@@ -539,6 +539,20 @@ def test_busy_cpu_seconds_sums_the_named_cpus(tmp_path: Path):
     assert suite.busy_cpu_seconds([0], tmp_path / "missing") is None
 
 
+def test_temporary_files_do_not_go_into_memory(tmp_path: Path, monkeypatch):
+    from benchmarks.tpch import suite
+
+    monkeypatch.setattr(suite, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setenv("BENCHMARK_LOCK_FD", "7")
+    # What an engine's runner gets when it asks for a temporary directory.
+    made = subprocess.run([sys.executable, "-c", "import tempfile; print(tempfile.mkdtemp())"], env=suite.runner_environment(),
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert Path(made).parent == tmp_path / "build" / "tmp" and "BENCHMARK_LOCK_FD" not in suite.runner_environment()
+    monkeypatch.setenv("TMPDIR", "/chosen")
+    assert suite.runner_environment()["TMPDIR"] == "/chosen"
+
+
 def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
     from benchmarks.tpch import suite
 

@@ -240,8 +240,16 @@ def host_environment() -> dict:
 
 
 def runner_environment() -> dict[str, str]:
-    """This process's environment, without its virtual environment and what another suite may have left."""
-    return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}
+    """This process's environment, without its virtual environment and what another suite may have left.
+
+    An engine that runs out of memory writes temporary files. On many systems /tmp is itself in
+    memory, so those files go into the build directory, unless the caller chose a place.
+    """
+    scratch = REPO_ROOT / "build" / "tmp"
+    if "TMPDIR" not in os.environ:
+        scratch.mkdir(parents=True, exist_ok=True)
+    return {"TMPDIR": str(scratch),
+            **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV" and not k.startswith("BENCHMARK_")}}
 
 
 def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
