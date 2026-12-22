@@ -221,14 +221,17 @@ class DateFunctionBinder {
     if (type.is_date() && micros % kDay == 0)
       return Value(Lit(monday).DateAddDays(Floor(value.DateDiffDays(Lit(monday)), static_cast<int64_t>(micros / kDay))), type);
     const Type stamp = type.is_date() ? Type::TimestampUs() : type;
+    // Counting in the unit of the timestamp and going down from the value reaches every start that
+    // the type can hold.
+    const auto [unit, size] = stamp.unit() == TimeUnit::Second  ? std::pair{"second", int64_t{1'000'000}}
+                              : stamp.unit() == TimeUnit::Milli ? std::pair{"millisecond", int64_t{1000}}
+                                                                : std::pair{"microsecond", int64_t{1}};
     const auto epoch = Lit(std::chrono::sys_days{}).Cast(stamp);
-    const auto ticks = value.DateDiff("microsecond", epoch);
-    // Going down from the value reaches every bucket that the type can hold.
-    const Expr whole = stamp.unit() == TimeUnit::Nano ? epoch.DateAddInterval("microsecond", ticks) : value;
-    auto start = whole.DateAddInterval("microsecond", Above(ticks, static_cast<int64_t>(micros), monday.time_since_epoch().count() * kDay).Negate());
-    // A TIMESTAMP(0) or TIMESTAMP(3) came back in microseconds.
-    const Type fine = stamp.unit() == TimeUnit::Nano ? stamp : Type::Timestamp(TimeUnit::Micro, stamp.timezone());
-    return Value(fine == type ? std::move(start) : SqlCast(std::move(start), fine, type, ast_.pos), type);
+    const auto ticks = value.DateDiff(unit, epoch);
+    const Expr whole = stamp.unit() == TimeUnit::Nano ? epoch.DateAddInterval(unit, ticks) : value;
+    const auto above = Above(ticks, static_cast<int64_t>(micros) / size, monday.time_since_epoch().count() * (kDay / size));
+    auto start = whole.DateAddInterval(unit, above.Negate());
+    return Value(type.is_date() ? SqlCast(std::move(start), stamp, type, ast_.pos) : std::move(start), type);
   }
 
   static constexpr int64_t kDay = 86'400'000'000;

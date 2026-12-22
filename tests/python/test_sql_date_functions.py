@@ -258,6 +258,24 @@ def test_sql_time_bucket_at_the_ends_of_the_type(session, duck):
         bucket(session, "2 seconds", -(2**63) + 2)
 
 
+def test_sql_time_bucket_counts_in_the_unit_of_the_timestamp(session):
+    # Most of these lie far outside of what microseconds can hold.
+    monday = 946_857_600  # 3 January 2000 in seconds
+    for unit, size in (("s", 1), ("ms", 1000)):
+        values = [10**13 * size, 10**13 * size + 1, -(10**13) * size - 1, monday * size, monday * size - 1, 0, None]
+        session.register("coarse", pa.table({"u": pa.array(values, pa.timestamp(unit))}))
+        for seconds in (2, 7, 86400 * 5):
+            got = pa.table(session.sql(f"SELECT time_bucket(INTERVAL '{seconds} seconds', u) AS b FROM coarse").collect())["b"]
+            assert got.type == pa.timestamp(unit)
+            width, origin = seconds * size, monday * size
+            assert got.cast(pa.int64()).to_pylist() == [
+                None if v is None else v - (v - origin) % width for v in values], (unit, seconds)
+    low = -(2**63) + 3000
+    session.register("fine", pa.table({"u": pa.array([low], pa.timestamp("ns"))}))
+    got = pa.table(session.sql("SELECT time_bucket(INTERVAL '2 microseconds', u) AS b FROM fine").collect())["b"].cast(pa.int64())
+    assert got.to_pylist() == [low // 2000 * 2000]
+
+
 def test_sql_time_bucket_finer_than_the_timestamp(session, duck):
     # Buckets of 1.5 s cannot be told apart in whole seconds.
     seconds = [dt.datetime(1970, 1, 1, 0, 0, s) for s in range(4)] + [None]
