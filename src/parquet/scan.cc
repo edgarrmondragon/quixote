@@ -1494,8 +1494,9 @@ ScanResult State::Next(QueryState& query, std::size_t index, uint64_t max_rows,
       if (share >= (8U << 20))
         chunk_limit = std::min<uint64_t>(512U << 10, share / 8 / eager_columns_);
     }
-    const auto path = plan_.file ? plan_.file->path() : std::string_view(context.partition->path);
     for (auto c : selected_) {
+      // Without a column to read, a scan of several files opens none of them.
+      const auto path = plan_.file ? plan_.file->path() : std::string_view(context.partition->path);
       const auto& column = group.columns[c];
       const auto& field = layout.schema.fields[c];
       if (field.type.is_nested()) {
