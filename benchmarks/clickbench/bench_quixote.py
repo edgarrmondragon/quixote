@@ -31,6 +31,7 @@ from benchmarks import file_reads, prepare_vortex
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import CLICKBENCH_SPECS, query_sql
 from benchmarks.tpch.cpus import Turns
+from benchmarks.tpch.harness import naming_failure
 
 
 @contextlib.contextmanager
@@ -236,7 +237,7 @@ def run_benchmark(
                       query_memory_limit=query_memory_limit, spill_dir=active_spill, max_spill_bytes=max_spill_bytes,
                       open_scans=open_scans) if one_runtime else contextlib.nullcontext() as opened:
             for qid in qids:
-                with turns.query(last=qid == qids[-1]) as turn:
+                with turns.query(last=qid == qids[-1]) as turn, naming_failure(f"Q{qid:02d}"):
                     record = measure(qid)
                 records.append({**record, "turn": turn} if turn else record)
 

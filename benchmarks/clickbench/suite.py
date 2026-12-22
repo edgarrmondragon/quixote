@@ -19,10 +19,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -49,7 +47,9 @@ from benchmarks.tpch.harness import dataset_origin
 from benchmarks.tpch.suite import (
     check_clients,
     count_reads,
+    exit_with,
     host_environment,
+    run_engine,
     runner_environment,
     source_revision,
 )
@@ -211,23 +211,6 @@ def select_monitored_cpus(pin: str, pinned: list[int] | None) -> list[int]:
     return monitored_cpus(pinned or []) if pin == "physical" else monitored_cpus([])
 
 
-def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
-    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds)
-    try:
-        code = process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        return False
-    except BaseException:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        raise
-    if code:
-        raise subprocess.CalledProcessError(code, cmd)
-    return True
-
-
 def summarize(out_dir: Path) -> str:
     suite = json.loads((out_dir / "suite.json").read_text())
     reports: list[dict] = []
@@ -381,6 +364,7 @@ def main() -> None:
         "one_runtime": True,
     }
 
+    failed: list[str] = []
     for engine in engines:
         for threads in thread_counts:
             out = args.out_dir / f"{engine}-{threads}t.json"
@@ -420,8 +404,12 @@ def main() -> None:
             started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             t0 = time.monotonic()
             print(f"\n==> {engine} {threads}t", flush=True)
+            error = ""
             with shared_machine(args.lock, args.max_background_cpus, args.settle_timeout) as (turn_env, lock_fd):
-                completed = run_engine(cmd, {**env, **turn_env}, args.run_timeout, lock_fd)
+                try:
+                    completed = run_engine(cmd, {**env, **turn_env}, args.run_timeout, lock_fd)
+                except subprocess.CalledProcessError as exc:
+                    completed, error = False, exc.stderr
             elapsed = time.monotonic() - t0
             busy_after = busy_cpu_seconds(mon_cpus)
             child_after = children_cpu_seconds()
@@ -435,7 +423,8 @@ def main() -> None:
             entry = {
                 "engine": engine,
                 "threads": threads,
-                "status": "ok" if completed else "timeout",
+                "status": "ok" if completed else "failed" if error else "timeout",
+                **({"error": error} if error else {}),
                 "started_utc": started_utc,
                 "elapsed_s": round(elapsed, 2),
                 "other_busy_cpus": other_cpu,
@@ -456,7 +445,11 @@ def main() -> None:
                 r for r in manifest["runs"] if (r["engine"], r["threads"]) != (engine, threads)
             ] + [entry]
             save_manifest()
-            if not completed:
+            if error:
+                # One engine that cannot run a query says nothing about the others.
+                print(f"{engine} {threads}t failed: {error}", flush=True)
+                failed.append(f"{engine} at {threads} threads")
+            elif not completed:
                 print(f"{engine} {threads}t timed out after {args.run_timeout}s; skipping lower threads", flush=True)
                 break
 
@@ -466,9 +459,8 @@ def main() -> None:
     top = max(thread_counts)
     if args.count_reads:
         count_reads(engines, top, args, cores[:top], manifest, save_manifest, engine_command)
-    if args.check_clients:
-        if slowed := check_clients("clickbench", engines, top, args, cores[:top], manifest, save_manifest):
-            parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
+    slowed = check_clients("clickbench", engines, top, args, cores[:top], manifest, save_manifest) if args.check_clients else []
+    exit_with(failed, slowed)
 
 
 if __name__ == "__main__":
