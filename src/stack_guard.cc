@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "stack_guard.h"
 
-#include <cstddef>
 #include <cstdint>
-#include <new>
 #include <vector>
 
 #include "quixote/error.h"
@@ -61,11 +59,7 @@ void ReleaseTree(std::shared_ptr<const void> node) noexcept {
     } catch (...) {
       // Without memory for the list, the node is destroyed on return, and its children one call
       // deeper each. Where the stack ends, the rest of the tree leaks.
-      if (StackLeft() < kStackReserve) {
-        using Node = std::shared_ptr<const void>;
-        alignas(Node) std::byte kept[sizeof(Node)];
-        new (kept) Node(std::move(node));
-      }
+      if (StackLeft() < kStackReserve) Abandon(std::move(node));
     }
     return;
   }

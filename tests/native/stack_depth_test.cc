@@ -369,6 +369,24 @@ void DestroyStatementTest() {
     auto copy = std::make_unique<std::vector<sql::StatementAst>>(*parsed);
     OnSmallStack([&] { parsed.reset(); copy.reset(); }, detail::kFrameScale * 64 * 1024);
   }
+  // Without memory for the loop, a deep statement may leak but not crash, and another is freed.
+  for (const size_t depth : {size_t{20}, size_t{900}}) {
+    auto parsed = std::make_unique<std::vector<sql::StatementAst>>(sql::ParseScript("SELECT 1" + Repeat(" + 1", depth)));
+    // Keeps what leaks reachable, so that a leak checker accepts it.
+    static auto& kept = *new std::vector<const void*>;
+    const auto& select = std::get<sql::SelectAst>(std::get<sql::QueryAst>(parsed->front().body).body);
+    for (const auto* e = &select.items[0].expr; !e->args.empty(); e = &e->args[0]) kept.push_back(e->args.data());
+    CHECK(kept.size() >= depth);
+    const int failures = FailedNewCount();
+    OnSmallStack([&] {
+      const int before = FailedNewCount();
+      FailNewAfter(0);
+      parsed.reset();
+      FailNewAfter(-1);
+      CHECK((FailedNewCount() > before) == (depth > 32));
+    }, detail::kFrameScale * 64 * 1024);
+    CHECK(FailedNewCount() == failures);  // counted for each thread
+  }
 }
 
 void StackLeftTest() {

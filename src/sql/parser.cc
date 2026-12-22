@@ -2499,7 +2499,8 @@ ExprList::~ExprList() {
     try {
       detail::ReleaseTree(std::make_shared<ExprList>(std::move(element.args)));
     } catch (const std::bad_alloc&) {
-      return;  // the elements destroy their arguments themselves
+      // As in ReleaseTree: the element destroys its arguments, and where the stack ends, they leak.
+      if (detail::StackLeft() < detail::kStackReserve) detail::Abandon(std::move(element.args));
     }
   }
 }

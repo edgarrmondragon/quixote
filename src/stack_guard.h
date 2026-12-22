@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <utility>
 
 // Queries nest as deep as their author likes, and most of the engine walks them with
@@ -48,6 +49,13 @@ inline void CheckStack(size_t levels = 0) {
 inline size_t DepthLimit(size_t most) noexcept {
   const size_t left = StackLeft();
   return left <= kStackReserve ? 0 : std::min(most, (left - kStackReserve) / (kFrameScale * 1024));
+}
+
+// Never destroys a value, where that would overflow the stack and there is no memory to avoid it.
+template <class T>
+void Abandon(T value) noexcept {
+  alignas(T) std::byte kept[sizeof(T)];
+  ::new (kept) T(std::move(value));
 }
 
 // Releases the root of a tree. A node that this frees hands its own children to the outermost
