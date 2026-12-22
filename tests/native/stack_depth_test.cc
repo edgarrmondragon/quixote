@@ -73,6 +73,7 @@ const std::vector<Form>& Forms() {
   static const std::vector<Form> forms = {
       {"add", [](size_t n) { return "SELECT 1" + Repeat(" + 1", n); }, 150},
       {"add in an aggregate", [](size_t n) { return "SELECT sum(k" + Repeat(" + 1", n) + ") FROM t"; }, 150},
+      {"add in some groups", [](size_t n) { return "SELECT k" + Repeat(" + 1", n) + " AS x, count(*) FROM t GROUP BY 1 LIMIT 1"; }, 150},
       {"concat", [](size_t n) { return "SELECT 'a'" + Repeat(" || 'b'", n); }, 100},
       {"casts", [](size_t n) { return "SELECT k" + Repeat("::INTEGER::BIGINT", n / 2) + " FROM t"; }, 150},
       {"or", [](size_t n) { return "SELECT k FROM t WHERE " + Join(n + 1, " OR ", [](size_t i) { return "k = " + std::to_string(i); }); }, 5000},
