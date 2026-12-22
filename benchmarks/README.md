@@ -4,9 +4,23 @@
 
 `tpch/suite.py` and `clickbench/suite.py` run every engine on the same files,
 threads and cores, check each answer, and write one result file per engine and
-thread count. `engines.py` names the configurations of DuckDB: `duckdb` has the
-default settings, and `duckdb-metadata-cache` also keeps Parquet footers in
-memory between queries. Compare Quixote with the faster one, and show both.
+thread count. `engines.py` lists the configurations of the other engines, with
+the settings, what each keeps in memory between queries and a link to its
+documentation. DuckDB and DataFusion run with their defaults and tuned. Compare
+Quixote with the faster one, and show both.
+
+chDB and `clickhouse-local` are the same engine. The chDB library is a slower
+build, so its times do not stand for ClickHouse. The suites expect ClickHouse's
+own client at `build/clients/clickhouse`:
+
+```sh
+mkdir -p build/clients && cd build/clients
+release=https://github.com/ClickHouse/ClickHouse/releases/download/v26.11.1.2942-stable
+curl -fLO $release/clickhouse-common-static-26.11.1.2942-amd64.tgz
+curl -fL $release/clickhouse-common-static-26.11.1.2942-amd64.tgz.sha512 | sha512sum -c
+tar xzf clickhouse-common-static-26.11.1.2942-amd64.tgz --strip-components=3 \
+  clickhouse-common-static-26.11.1.2942/usr/bin/clickhouse
+```
 
 A sweep from 64 threads down to one takes hours. To share the machine, pass the
 same lock file to every benchmark on it:
@@ -19,7 +33,7 @@ uv run --no-sync python benchmarks/tpch/suite.py \
 ```
 
 The engine then holds the lock only while queries run, and gives it back after
-the first query that ends 30 seconds or more into its turn. Only CPU use during
+the first query that ends 20 seconds or more into its turn. Only CPU use during
 the turns counts as noise. `--lock` does not work with the Quixote engines yet.
 
 ## TPC-H and ClickBench files with Parquet V2 encodings

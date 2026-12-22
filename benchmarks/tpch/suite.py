@@ -52,9 +52,9 @@ from benchmarks.tpch.cpus import (
     with_siblings,
 )
 
-ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
 QUIXOTE_ENGINES = ("quixote", "quixote-sql", "quixote-sql-vortex")
-ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
+ALL_ENGINES = (*QUIXOTE_ENGINES, "polars", *CONFIGURATIONS, "acero")
 
 
 def _shown(path: Path) -> str:
@@ -85,13 +85,10 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
     elif engine in CONFIGURATIONS:
         config = CONFIGURATIONS[engine]
         cmd = ["uv", "run", "--no-project", f"benchmarks/tpch/bench_{config.engine}.py", *common, *config.flags]
-    elif engine == "chdb":
-        cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_chdb.py", *common]
+        if config.engine == "datafusion":
+            env["TOKIO_WORKER_THREADS"] = str(threads)
     elif engine == "acero":
         cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_acero.py", *common]
-    elif engine == "datafusion":
-        cmd = ["uv", "run", "--no-project", "benchmarks/tpch/bench_datafusion.py", *common]
-        env["TOKIO_WORKER_THREADS"] = str(threads)
     else:
         raise ValueError(f"unknown engine {engine}")
     return cmd, env

@@ -146,6 +146,11 @@ def children_cpu_seconds() -> float:
     return usage.ru_utime + usage.ru_stime
 
 
+def _own_cpu_seconds() -> float:
+    """CPU time of this process and of the clients it ran to completion."""
+    return time.process_time() + children_cpu_seconds()
+
+
 class Turns:
     """Share a host with other benchmarks, query by query, through a lock file.
 
@@ -156,7 +161,7 @@ class Turns:
     """
 
     def __init__(self, lock: Path | None, limit: float | None = None, settle_timeout: float = 600.0,
-                 min_s: float = 30.0, pause_s: float = 5.0) -> None:
+                 min_s: float = 20.0, pause_s: float = 5.0) -> None:
         self.lock, self.limit, self.settle_timeout = lock, limit, settle_timeout
         self.min_s, self.pause_s = min_s, pause_s
         self.cpus = monitored_cpus([]) if lock else []
@@ -201,9 +206,9 @@ class Turns:
         if not self.file:
             self._begin()
         try:
-            busy, own, begin = busy_cpu_seconds(self.cpus), time.process_time(), time.monotonic()
+            busy, own, begin = busy_cpu_seconds(self.cpus), _own_cpu_seconds(), time.monotonic()
             yield usage
-            usage.update(wall_s=round(time.monotonic() - begin, 3), cpu_s=round(time.process_time() - own, 3))
+            usage.update(wall_s=round(time.monotonic() - begin, 3), cpu_s=round(_own_cpu_seconds() - own, 3))
             if busy is not None:
                 other = busy_cpu_seconds(self.cpus) - busy - usage["cpu_s"]
                 usage["other_cpu_s"] = round(max(0.0, other), 3)

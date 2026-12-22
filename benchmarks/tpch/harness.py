@@ -109,15 +109,20 @@ def time_runs(execute: Callable[[], pa.Table], runs: int) -> list[float]:
 
 def time_queries(
     data_dir: Path,
-    execute: Callable[[int], pa.Table],
+    execute: Callable[[int], pa.Table] | None = None,
     *,
     runs: int,
+    measure: Callable[[int, int], tuple[pa.Table, list[float]]] | None = None,
     queries: list[int] | None = None,
     normalize: Normalizer | None = None,
     rel_tol: float = 1e-5,
     abs_tol: float = 1e-5,
 ) -> list[dict]:
-    """Verify then time each query; raise on the first wrong answer."""
+    """Verify then time each query; raise on the first wrong answer.
+
+    Clients that time themselves pass `measure(query, runs)` in place of `execute`. It
+    returns the first answer and the milliseconds of the runs after it.
+    """
     if runs < 1:
         raise ValueError("runs must be at least 1")
     records: list[dict] = []
@@ -126,12 +131,12 @@ def time_queries(
         qname = f"Q{qid:02d}"
         golden = pq.read_table(data_dir / "golden" / f"q{qid:02d}.parquet")
         with turns.query() as turn:
-            warm = execute(qid)
+            warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
             actual = normalize(warm, golden) if normalize else warm
             cmp = compare_tables(actual, golden, TPCH_SPECS[qid], rel_tol=rel_tol, abs_tol=abs_tol)
             if not cmp.ok:
                 raise RuntimeError(f"{qname} mismatch against golden output: {cmp.error}")
-            samples_ms = time_runs(lambda: execute(qid), runs)
+            samples_ms = samples_ms or time_runs(lambda: execute(qid), runs)
         med = round(statistics.median(samples_ms), 3)
         records.append(
             {

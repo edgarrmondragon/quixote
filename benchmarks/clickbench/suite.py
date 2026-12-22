@@ -46,15 +46,13 @@ from benchmarks.tpch.cpus import (
 )
 from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
 
-DEFAULT_ENGINES = ("quixote-sql", *CONFIGURATIONS, "datafusion", "chdb")
+DEFAULT_ENGINES = ("quixote-sql", "duckdb", "duckdb-metadata-cache", "datafusion", "datafusion-tuned", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-vortex")
-ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS, "datafusion", "chdb")
+ALL_ENGINES = (*QUIXOTE_ENGINES, *CONFIGURATIONS)
 NAMES = {
     "quixote-sql": "Quixote (SQL)",
     "quixote-sql-vortex": "Quixote (SQL, Vortex)",
     **{name: config.label for name, config in CONFIGURATIONS.items()},
-    "datafusion": "DataFusion",
-    "chdb": "chDB",
 }
 
 
@@ -85,11 +83,8 @@ def engine_command(engine: str, args: argparse.Namespace, threads: int, out: Pat
     elif engine in CONFIGURATIONS:
         config = CONFIGURATIONS[engine]
         cmd = ["uv", "run", "--no-project", f"benchmarks/clickbench/bench_{config.engine}.py", *common, *config.flags]
-    elif engine == "datafusion":
-        cmd = ["uv", "run", "--no-project", "benchmarks/clickbench/bench_datafusion.py", *common]
-        env["TOKIO_WORKER_THREADS"] = str(threads)
-    elif engine == "chdb":
-        cmd = ["uv", "run", "--no-project", "benchmarks/clickbench/bench_chdb.py", *common]
+        if config.engine == "datafusion":
+            env["TOKIO_WORKER_THREADS"] = str(threads)
     else:
         raise ValueError(f"unknown engine {engine}")
     return cmd, env

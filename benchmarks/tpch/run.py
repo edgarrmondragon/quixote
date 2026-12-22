@@ -33,16 +33,14 @@ sys.path.insert(0, str(REPO_ROOT))
 from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch.cpus import core_count, default_thread_counts  # noqa: E402
 
-ENGINES = ("quixote", "polars", *CONFIGURATIONS, "acero", "datafusion")
-SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", *CONFIGURATIONS, "chdb", "acero", "datafusion")
+ENGINES = ("quixote", "polars", "duckdb", "duckdb-metadata-cache", "acero", "datafusion", "datafusion-tuned")
+SUMMARY_ENGINES = ("quixote", "quixote-sql", "polars", *CONFIGURATIONS, "acero")
 NAMES = {
     "quixote": "Quixote",
     "quixote-sql": "Quixote (SQL)",
     "polars": "Polars",
     **{name: config.label for name, config in CONFIGURATIONS.items()},
-    "chdb": "chDB",
     "acero": "Acero",
-    "datafusion": "DataFusion",
 }
 OPT_FLAGS = "-O2 -g0 -DNDEBUG"
 

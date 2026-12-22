@@ -122,16 +122,20 @@ def verify_query(
 
 def time_queries(
     data_dir: Path,
-    execute: Callable[[int], pa.Table],
+    execute: Callable[[int], pa.Table] | None = None,
     *,
     runs: int,
+    measure: Callable[[int, int], tuple[pa.Table, list[float]]] | None = None,
     queries: list[int] | None = None,
     normalize: Normalizer | None = None,
     rel_tol: float = 1e-5,
     abs_tol: float = 1e-5,
     require_all: bool = True,
 ) -> list[dict]:
-    """Verify then time each query; raise on mismatch when require_all is True."""
+    """Verify then time each query; raise on mismatch when require_all is True.
+
+    `measure` is for clients that time themselves, as in the TPC-H harness.
+    """
     if runs < 1:
         raise ValueError("runs must be at least 1")
     manifest = load_manifest(data_dir)
@@ -141,7 +145,7 @@ def time_queries(
         qname = f"Q{qid:02d}"
         try:
             with turns.query() as turn:
-                warm = execute(qid)
+                warm, samples_ms = measure(qid, runs) if measure else (execute(qid), [])
                 verify_query(
                     data_dir,
                     qid,
@@ -151,7 +155,7 @@ def time_queries(
                     rel_tol=rel_tol,
                     abs_tol=abs_tol,
                 )
-                samples_ms = time_runs(lambda: execute(qid), runs)
+                samples_ms = samples_ms or time_runs(lambda: execute(qid), runs)
             med = round(statistics.median(samples_ms), 3)
             records.append(
                 {

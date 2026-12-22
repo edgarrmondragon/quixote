@@ -63,6 +63,7 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--queries", help="Comma-separated query numbers, e.g. 1,6")
     parser.add_argument("--pushdown-filters", action="store_true")
+    parser.add_argument("--metadata-cache-limit", help="Memory for footers, e.g. 4G (default: DataFusion's own, 50M)")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
@@ -70,8 +71,9 @@ def main() -> None:
     cfg = datafusion.SessionConfig().with_target_partitions(args.threads)
     if args.pushdown_filters:
         cfg = cfg.set("datafusion.execution.parquet.pushdown_filters", "true")
-        cfg = cfg.set("datafusion.execution.parquet.reorder_filters", "true")
     ctx = datafusion.SessionContext(cfg)
+    if args.metadata_cache_limit:
+        ctx.sql(f"SET datafusion.runtime.metadata_cache_limit = '{args.metadata_cache_limit}'").collect()
     for table in TPCH_TABLES:
         ctx.register_parquet(table, str(data_dir / "tables" / f"{table}.parquet"))
     queries = {
@@ -87,7 +89,7 @@ def main() -> None:
         normalize=harness.normalize_sql_result,
     )
     report = harness.build_report(
-        engine="datafusion",
+        engine="datafusion-tuned" if args.pushdown_filters or args.metadata_cache_limit else "datafusion",
         version=datafusion.__version__,
         data_dir=data_dir,
         threads=args.threads,
@@ -95,6 +97,7 @@ def main() -> None:
         records=records,
         settings={
             "pushdown_filters": args.pushdown_filters,
+            "metadata_cache_limit": args.metadata_cache_limit,
             "tokio_worker_threads": os.environ.get("TOKIO_WORKER_THREADS"),
         },
     )

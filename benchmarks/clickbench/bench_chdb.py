@@ -2,6 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "chdb==4.5.1",
+#   "chdb-core==26.11.1",
 #   "pyarrow==26.0.0",
 # ]
 # ///
@@ -58,7 +59,7 @@ def chdb_query_sql(qid: int) -> str:
 
 
 def main() -> None:
-    import chdb
+    from benchmarks import clickhouse
     from chdb import session as chdb_session
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, required=True)
@@ -71,7 +72,7 @@ def main() -> None:
 
     data_dir = args.data_dir.resolve()
     hits_glob = harness.hits_parquet_glob(data_dir).replace("'", "''")
-    settings = f"max_threads={args.threads}"
+    settings = f"max_threads={args.threads}, {clickhouse.RULES}"
 
     sess = chdb_session.Session()
     try:
@@ -98,7 +99,7 @@ def main() -> None:
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"chdb_core": chdb.__version__, "max_threads": args.threads},
+        settings={"chdb_core": importlib.metadata.version("chdb-core"), "query_settings": settings},
     )
     harness.write_report(report, args.out)
 
