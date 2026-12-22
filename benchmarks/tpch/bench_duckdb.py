@@ -21,7 +21,6 @@ import argparse
 from pathlib import Path
 import sys
 import tempfile
-import warnings
 
 import duckdb
 import pyarrow as pa
@@ -30,15 +29,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmarks import duckdb_client
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
 
 def _sql_string(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
-
-
-warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
 
 
 def main() -> None:
@@ -68,10 +65,7 @@ def main() -> None:
                 con.execute(f"CREATE VIEW {table} AS SELECT * FROM read_parquet({path})")
 
             def execute(qid: int) -> pa.Table:
-                # con.sql() binds the query, and fetching from it binds it again, which
-                # reads the footer of every table twice. The warning is about one extra
-                # copy of the result.
-                return con.execute(sql[qid]).to_arrow_table()
+                return duckdb_client.fetch(con, sql[qid])
 
             records = harness.time_queries(
                 data_dir, execute, runs=args.runs, queries=harness.parse_queries(args.queries),

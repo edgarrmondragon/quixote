@@ -18,7 +18,6 @@ import argparse
 from pathlib import Path
 import sys
 import tempfile
-import warnings
 
 import duckdb
 import pyarrow as pa
@@ -27,11 +26,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmarks import duckdb_client
 from benchmarks.clickbench import harness
 from benchmarks.clickbench.spec import query_sql
-
-
-warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
 
 
 def main() -> None:
@@ -58,9 +55,7 @@ def main() -> None:
             con.execute(f"CREATE VIEW hits AS SELECT * FROM read_parquet('{hits_glob}')")
 
             def execute(qid: int) -> pa.Table:
-                # con.sql() binds the query, and fetching from it binds it again.
-                # The warning is about one extra copy of the result.
-                return con.execute(query_sql(qid, byte_length_fn="STRLEN")).to_arrow_table()
+                return duckdb_client.fetch(con, query_sql(qid, byte_length_fn="STRLEN"))
 
             records = harness.time_queries(
                 data_dir,
