@@ -49,6 +49,7 @@ def _table(damage=None, *, nulls=False, type=pa.string()):
         "name": _strings(values, type), "i": pa.array(range(ROWS), pa.int64()),
         "near": pa.array([abs(i - BAD) for i in range(ROWS)], pa.int64()),
         "few": pa.array([i % 500 == BAD % 500 for i in range(ROWS)]),
+        "word": pa.array([f"word {i % 50}" for i in range(ROWS)]),
     })
 
 
@@ -64,6 +65,7 @@ USES = {
     "result": "SELECT name FROM t",
     "filter_on_it": "SELECT name FROM t WHERE name LIKE '%stra%'",
     "filter_on_another": "SELECT name FROM t WHERE i > 4000",
+    "searched_after_another": "SELECT name FROM t WHERE word LIKE '%21%' AND name NOT LIKE '%absent%'",
     "group_key": "SELECT name, count(*) FROM t GROUP BY name",
     "two_group_keys": "SELECT name, few, count(*) FROM t GROUP BY name, few",
     "distinct": "SELECT count(DISTINCT name) FROM t",
@@ -77,6 +79,8 @@ USES = {
     "top_k_key": "SELECT i FROM t ORDER BY name LIMIT 5",
     "top_k_fetched_late": "SELECT name FROM t ORDER BY near LIMIT 3",
     "top_k_with_a_filter": "SELECT name FROM t WHERE few ORDER BY near LIMIT 3",
+    "top_k_with_a_filter_on_it": "SELECT name FROM t WHERE name LIKE '%stra%' ORDER BY near LIMIT 3",
+    "top_k_of_many": "SELECT name, i FROM t ORDER BY near LIMIT 2000",
     "window_key": "SELECT i, row_number() OVER (PARTITION BY name ORDER BY i) FROM t",
     "union": "SELECT name FROM t UNION SELECT word FROM other",
     "characters": "SELECT sum(length(name)) FROM t",
@@ -185,14 +189,16 @@ def test_every_string_of_a_batch_counts(tmp_path, encoding):
 @pytest.mark.parametrize("encoding", ENCODINGS)
 def test_a_character_split_across_two_values(tmp_path, encoding):
     # Together the bytes of the two values are valid, also with an empty value or a null between them.
-    for between in ([], [b""], [None], [b"", None]):
-        for first, second in ((b"a\xc3", b"\xa9b"), (b"\xe2\x82", b"\xac"), (b"x" * 200 + b"\xf0\x9f", b"\x98\x80")):
-            values = [b"a", first, *between, second, b"b"]
-            table = pa.table({"name": _strings(values), "i": range(len(values)), "near": range(len(values)), "few": [True] * len(values)})
-            path = _write(tmp_path / "bad.parquet", table, encoding)
-            with qe.Runtime(cpu_threads=1, io_threads=1) as runtime, qe.Session(runtime) as session:
-                with pytest.raises(ValueError, match=MESSAGE):
-                    session.scan_parquet(path).select("name").collect()
+    # The check takes 64 strings at a time, so try it inside a block and across the end of one.
+    for before in (1, 63):
+        for between in ([], [b""], [None], [b"", None]):
+            for first, second in ((b"a\xc3", b"\xa9b"), (b"\xe2\x82", b"\xac"), (b"x" * 200 + b"\xf0\x9f", b"\x98\x80")):
+                values = [b"a"] * before + [first, *between, second, b"b"]
+                table = pa.table({"name": _strings(values), "i": range(len(values)), "near": range(len(values)), "few": [True] * len(values)})
+                path = _write(tmp_path / "bad.parquet", table, encoding)
+                with qe.Runtime(cpu_threads=1, io_threads=1) as runtime, qe.Session(runtime) as session:
+                    with pytest.raises(ValueError, match=MESSAGE):
+                        session.scan_parquet(path).select("name").collect()
 
 
 @pytest.mark.parametrize("nulls", [False, True], ids=["required", "nulls"])
@@ -213,6 +219,7 @@ def test_a_filter_or_a_length_alone(tmp_path, encoding, nulls):
         for i, (sql, expected) in enumerate(queries.items()):
             try:
                 assert pa.table(session.sql(sql).collect()).column(0).to_pylist() == [expected]
+                assert encoding != "dictionary", "its entries are checked before anything reads them"
             except ValueError as error:
                 assert re.search(MESSAGE, str(error))
                 # A check here would slow down searches in long text.

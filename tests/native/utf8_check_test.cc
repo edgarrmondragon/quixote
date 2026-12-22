@@ -114,6 +114,9 @@ int main() {
   for (int page = 0; page < 60000; ++page) {
     std::vector<uint8_t> bytes(random() % 3);
     std::vector<uint32_t> offsets;
+    std::vector<uint8_t> values;
+    std::vector<int32_t> ends{0};
+    std::vector<bool> valid_from;
     bool all_valid = true;
     const size_t count = 1 + random() % 6;
     for (size_t i = 0; i < count; ++i) {
@@ -121,7 +124,10 @@ int main() {
       for (auto n = random() % (random() % 4 ? 6 : 40); n; --n) value += pieces[random() % 128 ? random() % 10 : 10 + random() % 7];
       if (random() % 200 == 0) value = "\xa9" + value;
       if (random() % 200 == 0) value += "\xd0";
-      all_valid &= Valid(value);
+      valid_from.push_back(Valid(value));
+      all_valid &= valid_from.back();
+      values.insert(values.end(), value.begin(), value.end());
+      ends.push_back(static_cast<int32_t>(values.size()));
       offsets.push_back(static_cast<uint32_t>(bytes.size()));
       const auto length = static_cast<uint32_t>(value.size());
       for (int shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<uint8_t>(length >> shift));
@@ -130,7 +136,16 @@ int main() {
     const auto end = bytes.size();
     bytes.insert(bytes.end(), random() % 100, 0x80);
     CHECK(ValidPlainStrings(bytes.data(), offsets.data(), count, end, bytes.size()) == all_valid);
+    // Without lengths between them, from each string to the last. The buffer ends
+    // with the last string, so a read past it is an error of its own.
+    values.shrink_to_fit();
+    bool rest = true;
+    for (size_t first = count; first-- > 0;) {
+      rest &= valid_from[first];
+      CHECK(ValidStrings(values.data(), ends.data() + first, count - first, values.size()) == rest);
+    }
     ++(all_valid ? good_pages : bad_pages);
   }
   CHECK(good_pages > 10000 && bad_pages > 1000);
+  CHECK(ValidPlainStrings(nullptr, nullptr, 0, 0, 0));
 }

@@ -99,6 +99,7 @@ bool Valid(const uint8_t* data, size_t size, size_t readable) noexcept {
 
 template <class V>
 bool ValidPlain(const uint8_t* page, const uint32_t* offsets, size_t count, size_t end, size_t limit) noexcept {
+  if (!count) return true;
   bool valid = true;
   size_t run = offsets[0];
   for (size_t i = 0; i < count; ++i) {
