@@ -20,8 +20,10 @@ class DateFunctionBinder {
     }
     if (fn_ == "last_day") {
       Arguments(1, "a date");
-      auto month = AsDate(Temporal(0, Type::Date32)).DateTrunc("month");
-      return Value(month.DateAddInterval("month", Lit(int64_t{1})).DateAddDays(Lit(int64_t{-1})), Type::Date32);
+      // Through the first days of the next month, because the first of this one can be out of range.
+      const auto date = AsDate(Temporal(0, Type::Date32));
+      const auto next = date.DateAddDays(Lit(int64_t{32}).Subtract(date.Day().Cast(Type::Int64)));
+      return Value(next.DateAddDays(next.Day().Cast(Type::Int64).Negate()), Type::Date32);
     }
     if (fn_ == "strftime") return Strftime();
     if (fn_ == "strptime" || fn_ == "try_strptime") return Strptime();

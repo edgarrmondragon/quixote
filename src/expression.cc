@@ -321,8 +321,7 @@ Expr MakeTimestamp(Expr year, Expr month, Expr day, Expr hour, Expr minute, Expr
   // the microseconds since midnight as an integer.
   auto micros = detail::ExprAccess::Make(
       {detail::Op::MakeTime, {}, 0, Type::Int64, hour.node_, minute.node_, 0, second.node_});
-  return MakeDate(std::move(year), std::move(month), std::move(day))
-      .Cast(Type::TimestampUs()).DateAddInterval("microsecond", std::move(micros));
+  return MakeDate(std::move(year), std::move(month), std::move(day)).DateAddInterval("microsecond", std::move(micros));
 }
 Expr Expr::Length() const {
   return detail::ExprAccess::Make({detail::Op::Length, {}, 0, Type::Int64, node_});

@@ -242,6 +242,23 @@ def test_sql_time_bucket(session, duck, width):
     assert got.schema.types == [pa.date32(), pa.timestamp("us")]
 
 
+def test_sql_dates_at_the_ends_of_their_type(session):
+    """A result that fits is given, also when a step on the way to it would not."""
+    lowest, highest = -(2**31), 2**31 - 1  # 23 June 5877642 BC and 11 July 5881580
+    days = [lowest, lowest + 7, highest - 11, highest - 41]
+    session.register("ends", pa.table({"d": pa.array(days, pa.date32())}))
+    got = pa.table(session.sql("SELECT last_day(d) AS last FROM ends").collect())["last"].cast(pa.int32()).to_pylist()
+    assert got == [lowest + 7, lowest + 7, highest - 11, highest - 41]
+    session.register("ends", pa.table({"d": pa.array([highest - 10], pa.date32())}))  # 1 July
+    with pytest.raises(ValueError, match="overflow"):
+        rows(session, "SELECT last_day(d) FROM ends")
+    for text, micros in (("-290308, 12, 21, 20, 0, 0", -9223372036800000000), ("294247, 1, 10, 4, 0, 54.775807", 2**63 - 1)):
+        got = pa.table(session.sql(f"SELECT make_timestamp({text}) AS t").collect())["t"]
+        assert got.type == pa.timestamp("us") and got.cast(pa.int64()).to_pylist() == [micros]
+    with pytest.raises(ValueError):
+        rows(session, "SELECT make_timestamp(-290308, 12, 21, 19, 0, 0)")
+
+
 def test_sql_time_bucket_at_the_ends_of_the_type(session, duck):
     """Every bucket whose start fits the type, and an error for the others."""
     def bucket(engine, width, micros):
