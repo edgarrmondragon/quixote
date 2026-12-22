@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import draw_benchmarks as draw
 import publish_benchmarks as publish
+from benchmarks.engines import CONFIGURATIONS
 
 CACHED, OPENED = "duckdb-metadata-cache", "quixote-sql-open"
 HOST = {"platform": "Linux-7", "machine": "x86_64", "cpu_model": "AMD EPYC 7763 64-Core Processor", "visible_cpus": 256}
@@ -21,6 +22,7 @@ RUNS = {("duckdb", 64): 200.0, (CACHED, 64): 150.0, (OPENED, 64): 100.0}
 
 
 def write_suite(directory: Path, runs: dict[tuple[str, int], float | list[float]], *, clickbench: bool = False, clients: dict | None = None,
+                options: dict | None = None,
                 first_core: int = 0, other_cpus: float = 0.01, temporary: str = "ext4", commit: str = "f" * 40, **changes) -> None:
     """One suite in which every query of a run takes the given time, or the given samples."""
     directory.mkdir(parents=True)
@@ -32,7 +34,8 @@ def write_suite(directory: Path, runs: dict[tuple[str, int], float | list[float]
                     **({"peak_working_bytes": 300 << 20} if engine == OPENED else {})}
                    for n in (range(43) if clickbench else range(1, 23))]
         raw = json.dumps({"engine": engine, "version": "1.0", "threads": threads, "runs": 3, "queries": queries,
-                          "total_median_ms": len(queries) * middle}).encode()
+                          "total_median_ms": len(queries) * middle,
+                          "settings": {"options": CONFIGURATIONS[engine].options if engine in CONFIGURATIONS and options is None else options}}).encode()
         name = f"{engine}-{threads}t.json"
         (directory / name).write_bytes(raw)
         cpus = list(range(first_core, first_core + threads))
@@ -152,6 +155,7 @@ def test_small_differences_are_equal_in_both_directions(ours, theirs, expected):
     ((["v1-1", "new"],), {"query_memory_limit": "1 GiB"}, "other settings"),
     ((["v1-1", "new"],), {"commit": "e" * 40}, "commits"),
     ((["v1-1", "new"],), {"pin": "none"}, "not bound to cores"),
+    ((["v1-1", "new"],), {"options": {"older": "setting"}}, "other settings than benchmarks/engines.py"),
     ((["v1-1", "new"],), {"other_cpus": 6.0}, "other processes used"),
     ((["v1-1", "new"],), {"temporary": "tmpfs"}, "temporary files went into memory"),
     ((["v1-1", "v1-2"], ["new", "v2-2"]), {**V2, "runs": {(CACHED, 64): 90.0}, "first_core": 64}, "other cores at 64 threads"),
