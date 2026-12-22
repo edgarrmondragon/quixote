@@ -59,6 +59,50 @@ like DuckDB's metadata cache does. `quixote-sql-open-keys` also declares the
 primary keys of the TPC-H specification, which Quixote then trusts without
 checking them. Published rows declare none.
 
+## Publishing results
+
+`scripts/publish_benchmarks.py` writes every time, ratio, version and setting on
+our pages. Commit the output directories of the suites to the `benchmark-data`
+branch, list them in its `published.toml`, and check the branch out at
+`build/benchmark-data`:
+
+```toml
+review = "reviews/engine-settings.md"
+
+[show]
+tpch = ["duckdb-metadata-cache", "quixote-sql-open", "quixote", "datafusion-metadata-cache"]
+clickbench = ["duckdb-metadata-cache", "quixote-sql-open", "datafusion-pushdown"]
+
+[[sweep]]
+rounds = ["tpch/epyc-7763/round-1", "tpch/epyc-7763/round-2"]
+
+[[gap]]
+table = "tpch-100/epyc-7763"
+engine = "datafusion-metadata-cache"
+threads = [2]
+reason = "We have not measured this yet."
+```
+
+```sh
+uv run --no-sync python scripts/publish_benchmarks.py collect build/benchmark-data
+uv run --no-sync python scripts/publish_benchmarks.py write
+```
+
+`collect` writes `docs/user/assets/benchmarks.json` and stops if a reader could
+not trust the result. It needs, for every engine that a page shows:
+
+- two rounds at the highest thread count, no more than 5% apart
+- a round in which the engine's own client was about as fast (`--check-clients`;
+  DuckDB and DataFusion)
+- every configuration in `engines.py`, so that nobody has to guess what the
+  defaults do
+- the same files for everything in one table
+- a clean checkout, and other processes on at most 2% of the cores
+- a review of the settings, kept on the branch
+
+`write` fills in the markers. The documentation build runs
+`publish_benchmarks.py check`, which fails if a page and the summary differ.
+
 ## TPC-H and ClickBench files with Parquet V2 encodings
 
 `prepare_parquet.py` rewrites a prepared dataset into a new directory with
