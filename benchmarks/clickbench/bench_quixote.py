@@ -57,15 +57,14 @@ def _run_once(
     ):
         # An opened scan has parsed its footers before the timer starts.
         session.register("hits", session.scan_parquet(hits_path) if open_scans else hits_path)
-        file_reads.mark(query_name)
-        t0 = time.perf_counter()
-        c0 = time.process_time()
-        query = session.sql(sql_text)
-        result = query.collect()
-        table = pa.table(result)
-        cpu_ms = (time.process_time() - c0) * 1000.0
-        wall_ms = (time.perf_counter() - t0) * 1000.0
-        file_reads.mark()
+        with file_reads.marks(query_name):
+            t0 = time.perf_counter()
+            c0 = time.process_time()
+            query = session.sql(sql_text)
+            result = query.collect()
+            table = pa.table(result)
+            cpu_ms = (time.process_time() - c0) * 1000.0
+            wall_ms = (time.perf_counter() - t0) * 1000.0
         del result
         stats = runtime.stats()
         if stats["spilled_bytes"]:

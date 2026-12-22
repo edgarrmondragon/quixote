@@ -21,6 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
 
+from benchmarks.engines import CONFIGURATIONS  # noqa: E402
 from benchmarks.tpch import cpus, harness  # noqa: E402
 
 
@@ -105,12 +106,17 @@ def test_a_runner_holds_the_shared_machine_only_while_queries_run(tmp_path: Path
 
 def test_a_turn_starts_only_on_a_quiet_machine(tmp_path: Path, monkeypatch):
     lock = tmp_path / "machine.lock"
-    load, waiting = iter((9.0, 0.6, 0.5)), []
-    monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: next(load))
+    waiting = []
     monkeypatch.setattr(cpus.time, "sleep", lambda _s: waiting.append(_held(lock)))
-    with _taken(lock) as file, cpus.Turns(file, limit=0.5).query():
-        assert _held(lock)
-    assert waiting == [False, False]  # Others may run while we wait.
+    # The end of the engine before us costs a few seconds, and not our place in the queue. Others may
+    # run while we wait for longer than that.
+    for busy_seconds, waits in ((2, []), (6, [False]), (11, [False, False])):
+        waiting.clear()
+        load = iter([9.0] * busy_seconds + [0.5])
+        monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: next(load))
+        with _taken(lock) as file, cpus.Turns(file, limit=0.5).query():
+            assert _held(lock)
+        assert waiting == waits
 
     monkeypatch.setattr(cpus, "background_cpus", lambda _cpus: 9.0)
     with _taken(lock) as file, pytest.raises(RuntimeError, match="keep 9.0 of the benchmark's CPUs busy"):
@@ -196,6 +202,10 @@ def test_suite_is_complete_report_rejects_failed_or_unnormalized(tmp_path: Path)
     valid = tmp_path / "quixote-8t.json"
     valid.write_text(json.dumps({
         "engine": "quixote",
+        "frontend": "plans",
+        "file_format": "parquet",
+        "open_scans": False,
+        "primary_keys": False,
         "version": "0.1.0a1",
         "threads": 8,
         "total_median_ms": 46191.4,
@@ -227,7 +237,7 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
 
     path = tmp_path / "report.json"
     report = {"threads": 8, "version": "1", "total_median_ms": 1.0, "open_scans": True, "primary_keys": False,
-              "summary": {"passed": 22, "failed": 0, "simd_ok": True}}
+              "frontend": "sql", "file_format": "parquet", "summary": {"passed": 22, "failed": 0, "simd_ok": True}}
     accepted = {}
     for engine in ("quixote-sql-open", "quixote-sql-open-keys"):
         for keys in (False, True):
@@ -235,8 +245,28 @@ def test_a_report_must_come_from_the_configuration_it_is_named_after(tmp_path: P
             accepted[engine, keys] = is_complete_report(path, engine, 8)
     assert accepted == {("quixote-sql-open", False): True, ("quixote-sql-open", True): False,
                         ("quixote-sql-open-keys", False): False, ("quixote-sql-open-keys", True): True}
-    path.write_text(json.dumps({**report, "engine": "quixote-sql-open", "open_scans": False}))
-    assert not is_complete_report(path, "quixote-sql-open", 8)
+    for change in ({"open_scans": False}, {"frontend": "plans"}):
+        path.write_text(json.dumps({**report, "engine": "quixote-sql-open", **change}))
+        assert not is_complete_report(path, "quixote-sql-open", 8)
+    # Before the reports named these settings, the SQL runner declared primary keys.
+    path.write_text(json.dumps({k: v for k, v in {**report, "engine": "quixote-sql"}.items() if k not in ("open_scans", "primary_keys")}))
+    assert not is_complete_report(path, "quixote-sql", 8)
+
+
+def test_a_report_with_older_settings_of_an_engine_is_measured_again(tmp_path: Path):
+    from benchmarks.tpch.suite import is_complete_report
+
+    directory = _scaling_dir(tmp_path, "sweep", "a" * 40, "CPU", [("duckdb-metadata-cache", 8, 30.0)])
+    path = directory / "duckdb-metadata-cache-8t.json"
+    assert is_complete_report(path, "duckdb-metadata-cache", 8)
+    _rewrite(path, lambda r: r["settings"].update(options={"parquet_metadata_cache": "false"}))
+    assert not is_complete_report(path, "duckdb-metadata-cache", 8)
+
+
+def test_cpu_time_of_an_engines_own_client_is_not_noise():
+    before = cpus._own_cpu_seconds()
+    subprocess.run([sys.executable, "-c", "import time\nwhile time.process_time() < 0.05: pass"], check=True)
+    assert cpus._own_cpu_seconds() - before >= 0.05
 
 
 def test_suite_validate_resume_manifest_rejects_mixed_provenance():
@@ -395,7 +425,10 @@ def _scaling_dir(root: Path, name: str, commit: str, cpu: str, reports: list[tup
                   "pin": "physical", "dataset_sha256": "d" * 64, "timed_runs": 3, "runs": []}
     for engine, threads, seconds in reports:
         each = seconds * 1000 / 22
-        report = {"engine": engine, "threads": threads, "version": "1", "runs": 3,
+        options = CONFIGURATIONS[engine].options if engine in CONFIGURATIONS else {}
+        report = {"engine": engine, "threads": threads, "version": "1", "runs": 3, "settings": {"options": options},
+                  "frontend": "plans" if engine == "quixote" else "sql", "file_format": "parquet",
+                  "open_scans": "-open" in engine, "primary_keys": engine.endswith("-keys"),
                   "total_median_ms": seconds * 1000, "summary": {"passed": 22, "failed": 0, "total": 22},
                   "queries": [{"query": f"Q{n:02d}", "status": "pass", "median_ms": each, "samples_ms": [each] * 3}
                               for n in range(1, 23)]}

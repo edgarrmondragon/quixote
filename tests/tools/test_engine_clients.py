@@ -22,7 +22,8 @@ CLICKHOUSE = """#!{python}
 import re, sys
 import pyarrow as pa
 script = open(sys.argv[sys.argv.index("--queries-file") + 1]).read()
-answer = pa.table({{"n": [7]}})
+# The answer shows the settings that arrived.
+answer = pa.table({{"n": [int(re.search("max_threads = (\\d+), join_use_nulls = 1", script)[1])]}})
 for number, statement in enumerate(script.splitlines()):
     if "broken" in statement:
         sys.exit("Code: 62. DB::Exception: Syntax error")
@@ -39,7 +40,7 @@ def clickhouse(tmp_path: Path) -> clients.ClickHouse:
     path = tmp_path / "clickhouse"
     path.write_text(CLICKHOUSE.format(python=sys.executable))
     os.chmod(path, 0o755)
-    return clients.ClickHouse({"a": "/data/a.parquet", "b": "/data/b.parquet"}, 2, {}, path)
+    return clients.ClickHouse({"a": "/data/a.parquet", "b": "/data/b.parquet"}, 7, {"join_use_nulls": "1"}, path)
 
 
 @posix
@@ -60,7 +61,54 @@ def test_a_failed_or_untimed_statement_is_an_error(clickhouse: clients.ClickHous
 
 def _report(engine: str, **milliseconds: float) -> dict:
     return {"engine": engine, "threads": 8, "version": "1",
-            "queries": [{"query": query, "median_ms": ms} for query, ms in milliseconds.items()]}
+            "queries": [{"query": query, "status": "pass", "median_ms": ms} for query, ms in milliseconds.items()]}
+
+
+STAND_IN = """#!{python}
+import json, os, sys
+script = open(sys.argv[-1]).read() if "-f" in sys.argv else sys.stdin.read()
+json.dump([sys.argv[1:], script, os.environ.get("TOKIO_WORKER_THREADS")], open({record!r}, "w"))
+for _ in range({times}): print({line!r})
+"""
+
+
+@posix
+@pytest.mark.parametrize("client, line, times, arguments", [
+    (clients.DuckDB, "Run Time (s): real 0.250 user 1.0 sys 0.1", 3, ["-no-init", "-no-agent", "-bail"]),
+    (clients.DataFusion, "Elapsed 0.250 seconds.", 3 + 3, ["--maxrows", "0", "-f"]),  # It also times the three setup statements.
+])
+def test_a_client_gets_our_settings_and_nothing_from_the_users_home(tmp_path: Path, client, line: str, times: int, arguments: list[str]):
+    path, record = tmp_path / client.program, tmp_path / "record.json"
+    path.write_text(STAND_IN.format(python=sys.executable, record=str(record), times=times, line=line))
+    os.chmod(path, 0o755)
+    _, measured = client({"a": "/data/a.parquet"}, 7, {"some.option": "'4G'"}, path).measure("SELECT 1", runs=2)
+    assert measured == [250.0, 250.0]
+    got, script, workers = json.loads(record.read_text())
+    assert got[:len(arguments)] == arguments
+    assert "SET some.option = '4G';" in script and "/data/a.parquet" in script and script.count("SELECT 1") == 3
+    assert f"{'threads' if client is clients.DuckDB else 'target_partitions'} = 7;" in script
+    assert client is clients.DuckDB or workers == "7"
+
+
+def test_answers_that_went_through_a_file_are_compared_as_usual():
+    expected = pa.table({"total": pa.array([12], pa.decimal128(38, 0)), "name": ["x"]})
+    identity = lambda actual, _expected: actual
+    # DuckDB writes a 128-bit integer as a double.
+    actual = bench_client.normalize(pa.table({"total": [12.0], "name": ["x"]}), expected, identity)
+    assert actual.schema.field("total").type == pa.decimal128(38, 0) and actual.to_pylist() == expected.to_pylist()
+    # DataFusion writes no file for an empty answer.
+    assert bench_client.normalize(pa.table({}), expected, identity).schema == expected.schema
+
+
+@pytest.mark.parametrize("ours, client, message", [
+    ({"version": "2"}, {}, "our script runs version 2, but the client is 1"),
+    ({"settings": {"library": "1.2"}}, {}, "our script runs version 1.2, but the client is 1"),
+    ({"queries": [{"query": "Q01", "status": "fail"}]}, {}, "a query failed"),
+    ({}, {"queries": [{"query": "Q01", "status": "pass", "median_ms": 0.0}]}, "no time at all"),
+])
+def test_some_runs_cannot_be_compared(ours: dict, client: dict, message: str):
+    with pytest.raises(ValueError, match=message):
+        bench_client.compare({**_report("duckdb", Q01=1.0), **ours}, {**_report("duckdb-client", Q01=1.0), **client})
 
 
 @pytest.mark.parametrize("ours, ok, slow", [
@@ -88,11 +136,12 @@ def test_a_suite_names_the_engines_that_our_scripts_slow_down(tmp_path: Path, mo
         return True
 
     monkeypatch.setattr(suite, "run_engine", run)
+    monkeypatch.setattr(suite, "wait_until_quiet", lambda *_: None)
     args = argparse.Namespace(out_dir=tmp_path, data_dir=tmp_path, runs=3, queries=None, numa_node=0, lock=None,
                               max_background_cpus=None, settle_timeout=1.0)
     manifest: dict = {}
-    for _ in range(2):  # The second time, a resumed suite runs no client again.
-        assert suite.check_clients("tpch", ["duckdb", "datafusion", "chdb"], 8, args, [], manifest, lambda: None) == [
+    for _ in range(2):  # The second time, a resumed suite runs no client again. One engine timed out and has no result.
+        assert suite.check_clients("tpch", ["duckdb", "duckdb-metadata-cache", "datafusion", "chdb"], 8, args, [], manifest, lambda: None) == [
             "datafusion"]
     assert manifest["client_checks"]["datafusion"]["slower"] == 0.25
     assert set(manifest["client_checks"]) == {"duckdb", "datafusion"}

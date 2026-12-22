@@ -101,7 +101,8 @@ def main() -> None:
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"chdb_core": importlib.metadata.version("chdb-core"), "query_settings": settings},
+        settings={"chdb_core": importlib.metadata.version("chdb-core"), "query_settings": settings,
+                  "options": CONFIGURATIONS[args.configuration].options},
     )
     harness.write_report(report, args.out)
 

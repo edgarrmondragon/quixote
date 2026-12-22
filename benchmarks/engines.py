@@ -14,7 +14,10 @@ min_count_to_compile settings for ClickHouse. If you know a better setting for
 one of these engines, please tell us.
 
 An engine may keep file metadata between queries: footers, schemas, row counts.
-None may keep a result, or which rows passed a filter, from an earlier run.
+It may keep nothing that it learned by running a query: no result, not which rows
+passed a filter, and not how large a join became. We run each query once before we
+time it, so such knowledge would change what we measure. The rule holds for every
+engine. Quixote keeps footers at most (`quixote-sql-open`), and only on request.
 """
 from __future__ import annotations
 
@@ -78,15 +81,18 @@ CONFIGURATIONS = {
         keeps="footers, schemas and row counts",
         link="https://clickhouse.com/docs/concepts/features/tools-and-utilities/clickhouse-local",
     ),
-    # Since version 26.5 a large join moves to disk before memory is full. On a laptop with
-    # 128 GB, Q9 of TPC-H SF 100 did so and took 84 s; with this setting it took 8.6 s.
-    # ClickBench has no joins.
-    "clickhouse-local-no-spill": Configuration(
+    # By default ClickHouse remembers how large the hash tables of a join were and orders
+    # the joins of the next run accordingly. On TPC-H SF 100 that helps Q2 (0.3 s, from
+    # 0.7 s, at 64 threads) and Q17 (0.8 s, from 1.6 s), but not Q9 (6.6 s, from 4.1 s). On
+    # a laptop with 128 GB the new order for Q9 did not fit in the memory that ClickHouse
+    # allows for a join. It went to disk and took 88 s in place of 7 s. A query that runs
+    # once in a process is not affected.
+    "clickhouse-local-fresh-plans": Configuration(
         "clickhouse",
-        "ClickHouse local (joins stay in memory)",
-        {"use_query_condition_cache": "0", "max_bytes_ratio_before_external_join": "0"},
+        "ClickHouse local (fresh plans)",
+        {"use_query_condition_cache": "0", "use_hash_table_stats_for_join_reordering": "0"},
         keeps="footers, schemas and row counts",
-        link="https://clickhouse.com/docs/reference/settings/session-settings/max-bytes",
+        link="https://clickhouse.com/docs/reference/settings/session-settings",
     ),
 }
 
@@ -94,3 +100,8 @@ CONFIGURATIONS = {
 def configurations_of(engine: str) -> list[str]:
     """The names that bench_<engine>.py accepts, its default first."""
     return [name for name, configuration in CONFIGURATIONS.items() if configuration.engine == engine]
+
+
+def ran_as_configured(engine: str, report: dict) -> bool:
+    """Whether a finished report used the settings that this file gives for the engine now."""
+    return engine not in CONFIGURATIONS or (report.get("settings") or {}).get("options") == CONFIGURATIONS[engine].options

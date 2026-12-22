@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from benchmarks import clickhouse, clients
 from benchmarks.engines import CONFIGURATIONS, configurations_of
+from benchmarks.tpch.cpus import stop_children_too
 from benchmarks.tpch import harness
 from benchmarks.tpch.spec import TPCH_TABLES
 
@@ -42,6 +43,7 @@ def main() -> None:
     parser.add_argument("--client", type=Path, help="Path to the clickhouse binary")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    stop_children_too()
 
     data_dir = args.data_dir.resolve()
     queries = clickhouse.tpch_queries()
@@ -62,7 +64,8 @@ def main() -> None:
         threads=args.threads,
         runs=args.runs,
         records=records,
-        settings={"query_settings": local.settings, "q08_double_denominator": True},
+        settings={"query_settings": local.settings, "options": CONFIGURATIONS[args.configuration].options,
+                  "q08_double_denominator": True},
     )
     harness.write_report(report, args.out)
 

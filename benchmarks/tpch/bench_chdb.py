@@ -85,6 +85,7 @@ def main() -> None:
         settings={
             "chdb_core": importlib.metadata.version("chdb-core"),
             "query_settings": settings,
+            "options": CONFIGURATIONS[args.configuration].options,
             "q08_double_denominator": True,
         },
     )
