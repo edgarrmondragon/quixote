@@ -2414,8 +2414,8 @@ All results matched DuckDB. These diagnostics cover only this host and plan.
       aggregate, was tried and dropped. It took 57% more instructions than
       converting them in the aggregate, because the cast converts each value
       through 128 bits.
-    - At one thread TPC-H at SF 1 took 0.03% fewer user instructions than
-      `61a84211`, and ClickBench over three of its files 0.07% more.
+    - At one thread TPC-H at SF 1 took as many user instructions as `61a84211`,
+      and ClickBench over three of its files 0.25% more.
     - `arg_max(x, y, n)` and these aggregates with `OVER` are not supported.
 
 - **`bit_and`, `bit_or`, `bit_xor` and `count_if`:** the bitwise aggregates keep
