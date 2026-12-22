@@ -194,8 +194,8 @@ class RadixGroupState {
 
   // Counts the distinct tuples of a drained partition for each prefix, up to
   // `max_rows` a call, and puts the counts in place of the tuples. Returns
-  // whether it is done. Where nearly every tuple starts a prefix there is
-  // little to add up, and the tuples stay as they are.
+  // whether it is done. The tuples stay as they are if the first of them show
+  // that most tuples start a prefix, which leaves little to add up.
   bool CountPrefixes(size_t p, const BoundPlan& count, size_t max_rows = 32768);
 
   // The worker or partition a context took at end of input, or to write to

@@ -116,6 +116,9 @@ struct OutputState {
   size_t max_buffered = 1;
   uint64_t max_buffered_rows = 0, buffered_rows = 0;
   bool ordered_output = true, producer_blocked = false;
+  // Set before the first batch if a stage has already grouped its rows by the
+  // keys of the next one.
+  bool keys_once = false;
   size_t consumer = SIZE_MAX;
   std::optional<Table> table;
   // Fixed before execution; private sink storage is never handed to a caller.

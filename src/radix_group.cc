@@ -1207,11 +1207,17 @@ bool RadixGroupState::CountPrefixes(size_t p, const BoundPlan& count, size_t max
     const std::pmr::polymorphic_allocator<GroupState> allocator(table_resource_);
     part.counts = std::allocate_shared<GroupState>(allocator, table_resource_, count, &*target.key_storage);
   }
-  const auto end = std::min(tuples.size(), part.counted + max_rows);
+  const bool first = !part.counted;
+  const auto end = std::min(tuples.size(), part.counted + (first ? std::min<size_t>(max_rows, 2048) : max_rows));
   part.counts->CountPrefixes(tuples, part.counted, end);
   part.counted = end;
-  if (part.counts->size() <= end / 2) {
-    if (end < tuples.size()) return false;
+  if (end < tuples.size()) {
+    // Two tuples share one of p equally large prefixes with a chance of 1/p, so
+    // n tuples have about n * n / 2p that repeat one. Fewer than for half as
+    // many prefixes as tuples, and the counts would not be worth their cost.
+    const uint64_t repeats = end - part.counts->size();
+    if (!first || repeats * tuples.size() >= uint64_t{end} * end) return false;
+  } else {
     // Both states use the partition's arena, so the intern IDs stay good.
     part.counts->strings = std::move(tuples.strings);
     target.state.emplace(std::move(*part.counts));
