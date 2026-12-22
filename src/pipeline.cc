@@ -2010,20 +2010,15 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
     // none; it keeps the shortcuts below from skipping it.
     bool appended = false;
 #if !defined(QUIXOTE_EXPERIMENTAL_ACERO_GROUPING)
-    // Packed tuples can repeat as well, until a sort or a merge.
-    size_t packed_rows = 0;
-    for (const auto& group : groups_) packed_rows += group.state->PackedRows();
-    // A sort counts tuples that fit a word for each prefix at once.
-    const bool packed = packed_rows > (to_merge + groups_[largest].state->size()) / 2;
-    appended = packed_rows || std::ranges::any_of(groups_, [](const auto& g) { return g.state->HasAppended(); });
+    appended = std::ranges::any_of(groups_, [](const auto& g) { return g.state->HasAppended(); });
     const auto& destination = *groups_[largest].state;
-    if (!packed_rows && std::ranges::all_of(groups_, [&](const auto& g) { return destination.CoversDistinct(*g.state); })) {
+    if (!prefix_ && std::ranges::all_of(groups_, [&](const auto& g) { return destination.CoversDistinct(*g.state); })) {
       // Merge disjoint blocks of the shared key domain in parallel.
       dense_merge_ = locals_.size() > 1 && groups_.size() > 1 &&
                      destination.DistinctWords() > GroupState::kDenseBlockWords;
       return;
     }
-    if (spillable && (packed || std::ranges::any_of(groups_, [](const auto& g) {
+    if (spillable && (prefix_ || std::ranges::any_of(groups_, [](const auto& g) {
           return g.state->DistinctWords() != 0;
         })) && MergeWouldExceedShare(to_merge + destination.size())) {
       merge_target_.reset();
@@ -2032,8 +2027,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       return;
     }
     for (auto& group : groups_) group.state->MaterializeDistinct();
-    if (!appended && !has_distinct_ && (to_merge == 0 || (to_merge >= 32768 && PrepareOrderedGroups(to_merge)))) return;
-    if (!appended && !has_distinct_ && to_merge >= 32768 && PrepareRangeGroups(to_merge + destination.size())) return;
+    if (!prefix_ && !appended && !has_distinct_ && (to_merge == 0 || (to_merge >= 32768 && PrepareOrderedGroups(to_merge)))) return;
+    if (!prefix_ && !appended && !has_distinct_ && to_merge >= 32768 && PrepareRangeGroups(to_merge + destination.size())) return;
     uint64_t compact_expand_bytes = 0;
     const uint64_t expand_row = sizeof(uint8_t) + sizeof(GroupHash) + sizeof(DecimalSum);
     for (const auto& group : groups_) {
@@ -2043,7 +2038,7 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
         else compact_expand_bytes += n * expand_row;
       }
     }
-    if (spillable && !packed) {
+    if (spillable && !prefix_) {
       const size_t total_rows = to_merge + groups_[largest].state->size();
       const bool parallel_merge = to_merge >= 32768 || appended;
       if (parallel_merge || to_merge > 0 || compact_expand_bytes > 0) {
@@ -2059,10 +2054,8 @@ class Pipeline : public std::enable_shared_from_this<Pipeline> {
       }
     }
     for (auto& group : groups_) group.state->ExpandOrderedSums();
-#else
-    constexpr bool packed = false;
 #endif
-    if (packed) {
+    if (prefix_) {
       const auto rows = to_merge + groups_[largest].state->size();
       // Larger cache-resident sorts amortize per-partition dictionaries and
       // output batches. Keep the smaller sort buffers for tight budgets.

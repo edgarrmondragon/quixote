@@ -272,7 +272,7 @@ bool MapColumnTuple(GroupState& group, std::span<const Column> input, uint64_t b
         for (size_t c = 0; c < N; ++c) hash = HashGroupKey(hash, keys[r][c], valid[r][c]);
         return hash;
       };
-      if (fits && group.size() + n <= row_limit) {
+      if (fits && group.size() + n <= row_limit && group.RepeatsTexts()) {
         const auto before = group.size();
         // A join may produce several adjacent copies of each distinct tuple.
         // Sample four runs so their lengths do not bias the decision to defer.
@@ -304,6 +304,7 @@ bool MapColumnTuple(GroupState& group, std::span<const Column> input, uint64_t b
 // as packed words. Bound deferred rows by the context memory allowance.
 bool GroupState::BufferDistinct(std::span<const Column> input, uint64_t begin, uint64_t count,
                                 Selection selection, size_t row_limit) {
+  if (!RepeatsTexts()) return false;
   if (key_count_ == 2 && plan.keys.front()->type.has_byte_offsets())
     return MapColumnTuple<2, true>(*this, input, begin, count, selection, row_limit);
   if (key_count_ == 3) return MapColumnTuple<3, true>(*this, input, begin, count, selection, row_limit);

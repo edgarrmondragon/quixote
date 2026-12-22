@@ -258,6 +258,9 @@ class GroupState {
          distinct_bits_.size() >= other.distinct_bits_.size()));
   }
   bool BufferDistinct(std::span<const Column>, uint64_t begin, uint64_t count, Selection, size_t row_limit);
+  // Each context interns the texts of packed tuples and so does the merge.
+  // That costs more than a sort saves where most tuples bring a new text.
+  bool RepeatsTexts() const { return strings.size() <= 1024 + packed_rows_.size() / 4; }
   void AppendPacked(std::span<const uint64_t> words) {
     packed_rows_.insert(packed_rows_.end(), words.begin(), words.end());
   }
