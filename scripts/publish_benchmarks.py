@@ -28,9 +28,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 from benchmarks.engines import CONFIGURATIONS  # noqa: E402
+import draw_benchmarks as draw  # noqa: E402
 import render_benchmark_charts as charts  # noqa: E402
 
-SUMMARY = ROOT / "docs" / "user" / "assets" / "benchmarks.json"
+ASSETS = ROOT / "docs" / "user" / "assets"
+SUMMARY = ASSETS / "benchmarks.json"
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs" / "user").glob("*.md"))]
 BRANCH = "https://github.com/kenn-io/quixote/tree/benchmark-data"
 MARKER = re.compile(r"(<!-- benchmarks: (?P<call>[^>]+?) -->)(?P<body>.*?)(<!-- /benchmarks -->)", re.DOTALL)
@@ -139,11 +141,15 @@ def collect(data: Path) -> dict:
             for other in (n for n, c in CONFIGURATIONS.items() if c.engine == family):
                 if not any(other in t["engines"] for n, t in tables.items() if _benchmark(n) == benchmark):
                     raise ValueError(f"{name} shows {engine}, but {other} was not measured on {benchmark}")
-    return {"show": spec["show"], "gaps": spec.get("gap", []), "tables": tables}
+    return {"show": spec["show"], "gaps": spec.get("gap", []), "charts": spec.get("chart", []), "tables": tables}
 
 
 def _seconds(value: float) -> str:
     return f"{value:.2f} s"
+
+
+def _machine(place: str) -> str:
+    return next(label for slug, label in MACHINES.values() if slug == place.split("/")[1])
 
 
 class Pages:
@@ -248,6 +254,28 @@ def render(call: str, summary: dict) -> str:
     return function(*arguments)
 
 
+def charts_of(summary: dict) -> dict[str, str]:
+    """File name and SVG of every chart in the summary, in light and dark."""
+    pages, drawings = Pages(summary), {}
+    for chart in summary["charts"]:
+        rows = {place: [(_label(engine), files, {int(n): cell["total_s"] for n, cell in result["threads"].items()})
+                        for engine, files, result in pages._rows(place)] for place, _ in chart["at"]}
+        place, threads = chart["at"][0]
+        if chart["kind"] == "totals":
+            subtitle, data = "Total of all queries, lower is better", [(f"{_machine(p)}, {n} threads", n, rows[p]) for p, n in chart["at"]]
+        elif chart["kind"] == "scaling":
+            subtitle, data = f"{_machine(place)}, logarithmic scales, lower is better", rows[place]
+        else:
+            subtitle = f"{_machine(place)}, {threads} threads, lower is better"
+            data = [(_label(engine), files, result["threads"][str(threads)]["queries_ms"])
+                    for engine, files, result in pages._rows(place) if engine in chart["engines"]]
+        versions = dict.fromkeys(f"{_label(e)} {r['version']}" for p in rows for e, _, r in pages._rows(p) if r["version"])
+        footer = "Medians of all runs. " + ", ".join(versions) + "."
+        for mode in ("light", "dark"):
+            drawings[f"{chart['name']}-{mode}.svg"] = getattr(draw, chart["kind"])(chart["title"], subtitle, footer, data, mode)
+    return drawings
+
+
 def update(pages: list[Path], summary: dict, *, write: bool) -> list[Path]:
     """The pages whose numbers differ from the summary. With `write`, correct them."""
     changed = []
@@ -276,8 +304,18 @@ def main() -> None:
     if args.command == "collect":
         SUMMARY.write_text(json.dumps(collect(args.data), indent=1) + "\n")
         return
-    pages = [page for page in PAGES if MARKER.search(page.read_text())]
-    changed = update(pages, json.loads(SUMMARY.read_text()), write=args.command == "write") if pages else []
+    if not SUMMARY.exists():
+        if any(MARKER.search(page.read_text()) for page in PAGES):
+            parser.exit(1, f"{SUMMARY.relative_to(ROOT)} is missing\n")
+        return
+    summary = json.loads(SUMMARY.read_text())
+    changed = update(PAGES, summary, write=args.command == "write")
+    for name, svg in charts_of(summary).items():
+        path = ASSETS / name
+        if not path.exists() or path.read_text() != svg:
+            changed.append(path)
+            if args.command == "write":
+                path.write_text(svg)
     for page in changed:
         print(f"{'Updated' if args.command == 'write' else 'Differs from the summary'}: {page.relative_to(ROOT)}")
     if changed and args.command == "check":

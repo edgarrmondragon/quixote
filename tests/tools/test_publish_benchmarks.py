@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -125,3 +126,62 @@ def test_pages_are_written_from_the_summary_and_checked(data: Path, tmp_path: Pa
     assert f"It takes <!-- benchmarks: {call} -->3.33 s<!-- /benchmarks -->.\n" in text
     assert "-->\n\n| Query | DuckDB (v1) | DuckDB (v2) | Quixote SQL (v1) | Quixote SQL (v2) |\n" in text and text.endswith("\n\n<!-- /benchmarks -->\nEnd.\n")
     assert publish.update([page], summary, write=False) == []
+
+
+CHARTS = """
+[[chart]]
+name = "totals"
+kind = "totals"
+title = "TPC-H & more"
+at = [["tpch-100/epyc-7763", 64]]
+[[chart]]
+name = "scaling"
+kind = "scaling"
+title = "By threads"
+at = [["tpch-100/epyc-7763", 64]]
+[[chart]]
+name = "queries"
+kind = "queries"
+title = "By query"
+at = [["tpch-100/epyc-7763", 64]]
+engines = ["duckdb-metadata-cache", "quixote-sql-open"]
+"""
+
+
+def _texts(svg: str) -> list[str]:
+    return [node.text for node in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")]
+
+
+def test_charts_show_every_engine_and_file_set_of_the_summary(data: Path):
+    describe(data, ["v1-1", "v1-2"], ["v2-1", "v2-2"], extra=CHARTS)
+    charts = publish.charts_of(publish.collect(data))
+    assert sorted(charts) == [f"{name}-{mode}.svg" for name in ("queries", "scaling", "totals") for mode in ("dark", "light")]
+    totals = _texts(charts["totals-light.svg"])
+    assert "TPC-H & more" in totals and "AMD EPYC 7763, 64 threads" in totals
+    rows = [text for text in totals if text in ("DuckDB", "Quixote SQL", "v1", "v2") or text.startswith(("3.33", "1.98", "2.22", "2.20"))]
+    assert rows == ["DuckDB", "v1", "3.33 s", "v2", "1.98 s", "Quixote SQL", "v1", "2.22 s", "v2", "2.20 s"]
+    assert {"Files v1", "Files v2", "DuckDB", "Quixote SQL"} <= set(_texts(charts["scaling-dark.svg"]))
+    assert {"DuckDB (v1)", "DuckDB (v2)", "Q01", "Q22"} <= set(_texts(charts["queries-light.svg"]))
+
+
+def test_check_fails_until_write_has_run(data: Path, tmp_path: Path, monkeypatch, capsys):
+    describe(data, ["v1-1", "v1-2"], ["v2-1", "v2-2"], extra=CHARTS)
+    page = tmp_path / "page.md"
+    page.write_text(f"<!-- benchmarks: time tpch-100/epyc-7763/v1 64 {CACHED} --><!-- /benchmarks -->\n")
+    for name, value in (("ROOT", tmp_path), ("ASSETS", tmp_path), ("SUMMARY", tmp_path / "summary.json"), ("PAGES", [page])):
+        monkeypatch.setattr(publish, name, value)
+
+    def run(*command: str) -> int:
+        monkeypatch.setattr(sys, "argv", ["publish_benchmarks.py", *command])
+        try:
+            publish.main()
+        except SystemExit as error:
+            return error.code
+        return 0
+
+    assert run("check") == 1  # A page asks for numbers, and there is no summary.
+    assert (run("collect", str(data)), run("check"), run("write"), run("check")) == (0, 1, 0, 0)
+    (tmp_path / "totals-dark.svg").write_text("edited")
+    capsys.readouterr()
+    assert run("check") == 1
+    assert capsys.readouterr().out == "Differs from the summary: totals-dark.svg\n"

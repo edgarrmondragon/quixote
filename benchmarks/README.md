@@ -81,7 +81,17 @@ table = "tpch-100/epyc-7763"
 engine = "datafusion-metadata-cache"
 threads = [2]
 reason = "We have not measured this yet."
+
+[[chart]]
+name = "tpch-sf100-totals"
+kind = "totals"
+title = "TPC-H SF 100, total of 22 queries"
+at = [["tpch-100/epyc-7763", 64]]
 ```
+
+A chart is one of the functions in `scripts/draw_benchmarks.py`: `totals` (bars at
+one thread count, for one or more machines), `scaling` (lines by thread count) or
+`queries` (columns for every query, for the `engines` that it names).
 
 ```sh
 uv run --no-sync python scripts/publish_benchmarks.py collect build/benchmark-data
@@ -100,8 +110,9 @@ not trust the result. It needs, for every engine that a page shows:
 - a clean checkout, and other processes on at most 2% of the cores
 - a review of the settings, kept on the branch
 
-`write` fills in the markers. The documentation build runs
-`publish_benchmarks.py check`, which fails if a page and the summary differ.
+`write` fills in the markers and draws the charts, in light and dark. The
+documentation build runs `publish_benchmarks.py check`, which fails if a page or a
+chart differs from the summary.
 
 ## TPC-H and ClickBench files with Parquet V2 encodings
 
