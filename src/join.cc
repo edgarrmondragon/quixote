@@ -93,6 +93,7 @@ std::size_t KeyIndex(const Schema& schema, const std::string& name) {
 // arbitrarily many invocations without increasing the per-context workspace.
 constexpr uint32_t kLookup = 1024;
 constexpr uint32_t kPairs = 4096;
+constexpr uint64_t kRangePairs = 1 << 20;
 constexpr size_t kPrefetchRows = 1u << 20;
 constexpr uint32_t missing = UINT32_MAX;
 template <class F>
@@ -1229,7 +1230,7 @@ class BuildStore {
  public:
   BuildStore(const JoinPlan& plan, std::pmr::memory_resource* r)
       : integer_(plan, r), plan_(plan), batches_(r), views_(r), widths_(r), key_columns_(r),
-        rows_(r), next_(r), chains_(r), index_(r),
+        rows_(r), next_(r), chains_(r), index_(r), keyless_(plan.right_keys.empty()),
         parallel_filters_(r), filter_zero_tasks_(r), filter_insert_tasks_(r), filter_insert_distinct_(r) {}
 
   void ReserveStaged(const std::pmr::deque<Batch>& staged, QueryState& query) {
@@ -1241,7 +1242,7 @@ class BuildStore {
             return Columns(batch)[k].validity.size();
           })) valid_rows += batch.num_rows();
     }
-    if (!integer_.enabled && !integer_.membership() && plan_.type != JoinType::Cross) next_.reserve(rows);
+    if (!integer_.enabled && !integer_.membership() && !keyless_) next_.reserve(rows);
     if (integer_.enabled) {
       if (rows == valid_rows && integer_.UseStagedSequence(staged, plan_.right_keys.front(), rows, query))
         return;
@@ -1300,7 +1301,7 @@ class BuildStore {
       }
     }
     rows_.Append(static_cast<uint32_t>(batch.num_rows()));
-    if (integer_.enabled || plan_.type == JoinType::Cross) return;
+    if (integer_.enabled || keyless_) return;
     if (!keys_only) next_.resize(rows_.size(), missing);
     for (uint64_t offset = 0; offset < batch.num_rows(); offset += kLookup) {
       const auto start = static_cast<uint32_t>(offset);
@@ -1333,7 +1334,7 @@ class BuildStore {
   }
 
   void Probe(const Batch& batch, uint32_t start, uint32_t count, Lookup& scratch) const {
-    if (plan_.type == JoinType::Cross) {
+    if (keyless_) {
       std::fill_n(scratch.groups.begin(), count, rows_.size() == 0 ? missing : 0u);
       return;
     }
@@ -1716,7 +1717,7 @@ class BuildStore {
   }
 
   uint32_t Next(uint32_t row) const {
-    if (plan_.type == JoinType::Cross) return row + 1 < rows_.size() ? row + 1 : missing;
+    if (keyless_) return row + 1 < rows_.size() ? row + 1 : missing;
     if (!next_.empty()) return next_[row];
     return integer_.AdjacentDuplicates() ? integer_.OrderedNext(row) : missing;
   }
@@ -1982,6 +1983,7 @@ class BuildStore {
   RawArray<uint32_t> next_;
   std::pmr::vector<Chain> chains_;
   SwissTable index_;
+  const bool keyless_;  // every build row is a candidate for every probe row
   KeyRange attempted_range_;
   std::pmr::vector<ParallelFilter> parallel_filters_;
   std::pmr::vector<FilterZeroTask> filter_zero_tasks_;
@@ -1999,6 +2001,7 @@ struct ProbeContext {
   std::optional<Batch> left, pending;
   uint64_t ordinal = 0;
   uint32_t begin = 0, count = 0, lane = 0, probed = 0, next = missing;
+  uint64_t pairs = 0;
   bool matched = false;
   // After the probe a context takes a range of build rows instead of a range
   // of `left`, and emits the rows of it that the join keeps.
@@ -2543,7 +2546,7 @@ class GraceJoin {
     if (TrackMatchedRight(plan_.type)) right_hits_.assign(chunk_->row_count(), false);
     if (part.build_rows && TrackMatchedLeft(plan_.type))
       next_hits_.emplace(r_->ledger());
-    chunk_rows_ = 0;
+    chunk_rows_ = probed_rows_ = probed_pairs_ = 0;
     chunk_ready_ = true;
     return InvokeResult::Ready;
   }
@@ -2559,6 +2562,16 @@ class GraceJoin {
     });
   }
 
+  // Ranges publish in order, one batch at a time, so a range that expands to
+  // several batches holds up the ranges after it. A range much smaller than a
+  // batch costs a handoff for few rows. Aim for one batch per range, going by
+  // the matches of the ranges already published from this build chunk.
+  uint32_t ProbeRows() const {
+    if (!probed_rows_) return kLookup;
+    const auto rows = max_pairs_ * probed_rows_ / std::max(probed_pairs_, probed_rows_);
+    return std::max<uint64_t>(rows / kLookup, 1) * kLookup;
+  }
+
   InvokeResult ProbeRange(QueryState& q, ProbeContext& p, OutputState& out,
                           std::unique_lock<std::mutex>& lock) {
     if (p.left && (p.pending || p.lane == p.count)) {
@@ -2572,6 +2585,8 @@ class GraceJoin {
       }
       if (p.lane == p.count) {
         published_ += p.count;
+        probed_rows_ += p.count;
+        probed_pairs_ += p.pairs;
         p.left.reset();
         if (published_ == probe_frame_->num_rows()) probing_ = false;
       }
@@ -2583,21 +2598,25 @@ class GraceJoin {
       if (position_ == probe_frame_->num_rows()) return InvokeResult::Waiting;
       p.left = probe_frame_;
       p.begin = position_;
-      p.count = std::min<uint64_t>(kLookup, probe_frame_->num_rows() - position_);
+      p.count = std::min<uint64_t>(ProbeRows(), probe_frame_->num_rows() - position_);
       position_ += p.count;
-      p.lane = 0;
+      p.lane = p.probed = 0;
+      p.pairs = 0;
+      p.next = missing;
     }
     // Each range owns its lookup scratch and left-hit bytes through publication.
     // With one scratch context, any executor context may drive it under the lock.
     if (contexts_ > 1) lock.unlock();
     ProfileScope probe(out.op, "HashJoin.Probe", ProfilePhase::Probe);
-    if (fresh) {
-      if (out.op) probe.rows = p.count;
-      chunk_->Probe(*p.left, p.begin, p.count, p.lookup);
-      p.next = p.lookup.groups[0];
-    }
+    if (fresh && out.op) probe.rows = p.count;
     p.candidates.clear();
     while (p.lane < p.count && p.candidates.size() < max_pairs_) {
+      if (p.lane == p.probed) {
+        const auto n = std::min(kLookup, p.count - p.lane);
+        chunk_->Probe(*p.left, p.begin + p.lane, n, p.lookup);
+        p.probed += n;
+        p.next = p.lookup.groups[0];
+      }
       auto row = p.begin + p.lane;
       if (p.next != missing && LeftOnly(plan_.type) && (!plan_.filter || left_hits_[row] != std::byte{})) {
         left_hits_[row] = std::byte{1};
@@ -2607,8 +2626,9 @@ class GraceJoin {
         p.candidates.push_back({row, p.next});
         p.next = chunk_->Next(p.next);
       }
-      if (p.next == missing && ++p.lane < p.count) p.next = p.lookup.groups[p.lane];
+      if (p.next == missing && ++p.lane < p.probed) p.next = p.lookup.groups[p.lane % kLookup];
     }
+    p.pairs += p.candidates.size();
     if (p.candidates.empty()) return InvokeResult::Ready;
     std::span<const Pair> pairs = p.candidates;
     if (plan_.filter) {
@@ -2636,6 +2656,7 @@ class GraceJoin {
   size_t building_ = 0, next_build_ = 0, built_ = 0;
   bool probing_ = false;
   uint32_t position_ = 0, published_ = 0, unmatched_ = 0;
+  uint64_t probed_rows_ = 0, probed_pairs_ = 0;
   std::optional<Batch> probe_frame_, read_frame_;
   std::pmr::deque<Batch> staged_;
   SpillBuffer buffer_;
@@ -3103,10 +3124,14 @@ class JoinState {
       } else {
         local.left = current_;
         local.begin = position_;
+        uint64_t quantum = plan_.filter ? kLookup : kPairs;
+        // Without keys, each probe row meets every build row. Bound the pairs in a
+        // range, so that a few probe rows still spread over the contexts.
+        if (plan_.filter && plan_.right_keys.empty())
+          quantum = std::clamp<uint64_t>(kRangePairs / std::max<size_t>(1, store_->row_count()), 1, kLookup);
         // A semi/anti probe keeps at most one copy of each input row.
         // Keep a shared replay batch together through the membership test
         // when the channel has room and no ordered window has to retain it.
-        auto quantum = plan_.filter ? kLookup : kPairs;
         if (!plan_.filter && LeftOnly(plan_.type) && !ordered && left.max_buffered > 1 &&
             plan_.left.input->shared && plan_.left.input->shared->coalesce)
           quantum = SharedResult::kReplayRows;
@@ -3466,8 +3491,11 @@ std::shared_ptr<const JoinPlan> BindJoin(JoinChild left, JoinChild right,
     const std::vector<std::string>& left_keys, const std::vector<std::string>& right_keys,
     JoinType type, const std::optional<Expr>& filter, const std::string& suffix) {
   if (type > JoinType::RightAnti || left_keys.size() != right_keys.size() ||
-      left_keys.empty() != (type == JoinType::Cross))
+      (type == JoinType::Cross && !left_keys.empty()))
     throw EngineError(ErrorCode::Invalid, "join type and key counts are incompatible");
+  // Leaving out the keys by mistake must not give every pair.
+  if (left_keys.empty() && type != JoinType::Cross && !filter)
+    throw EngineError(ErrorCode::Invalid, "a join without keys needs a filter; a cross join gives every pair");
   auto plan = std::make_shared<JoinPlan>(std::move(left), std::move(right), type);
   const auto& a = plan->left.plan->schema;
   const auto& b = plan->right.plan->schema;
