@@ -32,6 +32,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -273,21 +274,33 @@ def runner_environment() -> dict[str, str]:
 
 
 def run_engine(cmd: list[str], env: dict, timeout: float | None, pass_fds: tuple[int, ...] = ()) -> bool:
-    """Run one engine process tree to completion. False means it was stopped at `timeout`."""
-    process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds)
-    try:
-        code = process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        return False
-    except BaseException:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        raise
+    """Run one engine process tree to completion. False means it was stopped at `timeout`.
+
+    A failed engine raises an error whose `stderr` is what it said last.
+    """
+    with tempfile.TemporaryFile("w+", errors="replace") as said:
+        process = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, start_new_session=True, pass_fds=pass_fds, stderr=said)
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            if process.returncode is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            said.seek(0)
+            text = said.read()
+            print(text, end="", file=sys.stderr, flush=True)
     if code:
-        raise subprocess.CalledProcessError(code, cmd)
+        raise subprocess.CalledProcessError(code, cmd, stderr=last_words(text) or f"exit code {code}")
     return True
+
+
+def last_words(text: str) -> str:
+    """The error at the end of a traceback, without the traceback and without this host's paths."""
+    lines = text.rstrip().splitlines()
+    start = max((i + 1 for i, line in enumerate(lines) if line.startswith("  ")), default=0)
+    return " ".join(lines[start:][-4:])[-1000:].replace(f"{REPO_ROOT}/", "").replace(str(Path.home()), "~")
 
 
 def check_clients(benchmark: str, engines: list[str], threads: int, args: argparse.Namespace, pinned: list[int],
@@ -382,6 +395,13 @@ def is_recorded_report(path: Path, engine: str, threads: int, manifest: dict) ->
     )
 
 
+def exit_with(failed: list[str], slowed: list[str]) -> None:
+    """End a suite with an error if a result is missing or cannot be used."""
+    if failed or slowed:
+        sys.exit("\n".join([*(f"{run} failed; see suite.json" for run in failed),
+                            *(f"our script slows down {engine}; see client_checks in suite.json" for engine in slowed)]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, required=True)
@@ -466,6 +486,7 @@ def main() -> None:
 
     # An engine that timed out is not tried again at that thread count or below.
     timed_out = {r["engine"]: r["threads"] for r in manifest["runs"] if r.get("status") == "timed_out"}
+    failed: list[str] = []
     for threads in thread_counts:
         for engine in engines:
             if engine in timed_out and threads <= timed_out[engine]:
@@ -483,7 +504,8 @@ def main() -> None:
                 out.replace(failed_copy)
                 print(f"retry {out.name} (incomplete or unrecorded report saved to {failed_copy.name})", flush=True)
             # The new run replaces any earlier record of this result.
-            manifest["runs"] = [r for r in manifest["runs"] if r.get("result") != out.name]
+            manifest["runs"] = [r for r in manifest["runs"] if r.get("result") != out.name
+                                and (r["engine"], r["threads"], r.get("status")) != (engine, threads, "failed")]
             tmp_out = out.with_name(f"{out.stem}.tmp{out.suffix}")
             tmp_out.unlink(missing_ok=True)
             cmd, extra_env = engine_command(engine, args, threads, tmp_out)
@@ -532,6 +554,15 @@ def main() -> None:
                 if not is_complete_report(tmp_out, engine, threads):
                     raise RuntimeError(f"{engine} {threads}t produced an incomplete report")
                 tmp_out.replace(out)
+            except subprocess.CalledProcessError as exc:
+                # One engine that cannot run a query says nothing about the others.
+                if tmp_out.exists():
+                    tmp_out.replace(out.with_name(f"{out.stem}.failed{out.suffix}"))
+                print(f"{engine} {threads}t failed: {exc.stderr}", flush=True)
+                failed.append(f"{engine} at {threads} threads")
+                manifest["runs"].append({**record, "status": "failed", "error": exc.stderr})
+                save_manifest()
+                continue
             except Exception:
                 if tmp_out.exists():
                     tmp_out.replace(out.with_name(f"{out.stem}.failed{out.suffix}"))
@@ -561,9 +592,8 @@ def main() -> None:
     top = max(thread_counts)
     if args.count_reads:
         count_reads(engines, top, args, cores[:top], manifest, save_manifest, engine_command)
-    if args.check_clients:
-        if slowed := check_clients("tpch", engines, top, args, cores[:top], manifest, save_manifest):
-            parser.exit(1, f"our scripts slow down {', '.join(slowed)}; see client_checks in suite.json\n")
+    slowed = check_clients("tpch", engines, top, args, cores[:top], manifest, save_manifest) if args.check_clients else []
+    exit_with(failed, slowed)
 
 
 if __name__ == "__main__":
