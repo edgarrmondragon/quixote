@@ -242,6 +242,22 @@ def test_sql_time_bucket(session, duck, width):
     assert got.schema.types == [pa.date32(), pa.timestamp("us")]
 
 
+def test_sql_time_bucket_at_the_ends_of_the_type(session, duck):
+    """Every bucket whose start fits the type, and an error for the others."""
+    def bucket(engine, width, micros):
+        text = f"SELECT time_bucket(INTERVAL '{width}', TIMESTAMP '1970-01-01' + INTERVAL '{micros} microseconds') AS b"
+        result = engine.sql(text)
+        return pa.table(result.collect() if engine is session else result.to_arrow_table())["b"].cast(pa.int64()).to_pylist()
+
+    for width, micros in (("2 seconds", -9223372036850000000), ("3 seconds", 2**63 - 2), ("7 days", 2**63 - 2),
+                          ("11 hours", 2**63 - 2)):
+        assert bucket(session, width, micros) == bucket(duck, width, micros), width
+    # DuckDB fails here, although the bucket starts at the value itself.
+    assert bucket(session, "5 days", -9223372022400000000) == [-9223372022400000000]
+    with pytest.raises(ValueError, match="overflow"):
+        bucket(session, "2 seconds", -(2**63) + 2)
+
+
 def test_sql_time_bucket_finer_than_the_timestamp(session, duck):
     # Buckets of 1.5 s cannot be told apart in whole seconds.
     seconds = [dt.datetime(1970, 1, 1, 0, 0, s) for s in range(4)] + [None]

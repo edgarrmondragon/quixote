@@ -51,6 +51,22 @@ def test_nanoseconds_at_the_ends_of_their_range(session):
     assert pa.table(got)["ts"].to_pylist() == [None, None]
 
 
+def test_strptime_space_and_offsets(session):
+    table = pa.table({"s": [" 2024-02-03", "  2024-02-03 ", "2024-02-03", "\t2024-02-03"]})
+    day = dt.datetime(2024, 2, 3)
+    for spec, want in ((" %Y-%m-%d", [day, day, None, day]), ("%Y-%m-%d", [day] * 4), ("%Y-%m-%d ", [None, day, None, None])):
+        got = session.from_arrow(table).select(qe.col("s").try_strptime(spec).alias("t")).collect()
+        assert pa.table(got)["t"].to_pylist() == want, spec
+    dates = pa.table({"d": [day.date()]})
+    for spec in (" %Y %m %d", "  [%d] %m %Y", "\n%B %d %Y "):
+        got = session.from_arrow(dates).select(qe.col("d").strftime(spec).strptime(spec).alias("t")).collect()
+        assert pa.table(got)["t"].to_pylist() == [day], spec
+    table = pa.table({"s": ["2024-02-03 +23:59", "2024-02-03 -2300", "2024-02-03 +24", "2024-02-03 -24:00", "2024-02-03 +99"]})
+    got = pa.table(session.from_arrow(table).select(qe.col("s").try_strptime("%Y-%m-%d %z").alias("t")).collect())["t"]
+    utc = day.replace(tzinfo=dt.UTC)
+    assert got.to_pylist() == [utc - dt.timedelta(hours=23, minutes=59), utc + dt.timedelta(hours=23), None, None, None]
+
+
 def test_strptime_error_names_the_format_and_try_strptime_returns_null(session):
     table = pa.table({"s": pa.array(["1/2/2024", "nope", None]), "keep": [True, False, True]})
     session.register("words", table)

@@ -155,7 +155,9 @@ void TimeFormat::Format(int64_t value, const Type& type, std::pmr::string& out) 
 }
 
 bool TimeFormat::Parse(std::string_view text, int64_t& out) const {
-  while (!text.empty() && IsSpace(text.front())) text.remove_prefix(1);
+  // Space around the text does not matter, unless the format starts with some.
+  const bool starts_with_space = !pieces_.empty() && !pieces_[0].specifier && IsSpace(pieces_[0].literal[0]);
+  while (!starts_with_space && !text.empty() && IsSpace(text.front())) text.remove_prefix(1);
   int64_t year = 1900, month = 1, day = 1, hour = 0, minute = 0, second = 0, nanos = 0, offset = 0, ignored = 0;
   int64_t yearday = 0;  // 0: not given
   bool month_or_day = false;
@@ -217,7 +219,7 @@ bool TimeFormat::Parse(std::string_view text, int64_t& out) const {
         text.remove_prefix(1);
         int64_t hours = 0, minutes = 0;
         size_t digits = 0;
-        if (!TakeNumber(text, 2, hours, &digits) || digits != 2) return false;
+        if (!TakeNumber(text, 2, hours, &digits) || digits != 2 || hours > 23) return false;
         const bool colon = !text.empty() && text[0] == ':';
         if (colon) text.remove_prefix(1);
         if (colon || (!text.empty() && text[0] >= '0' && text[0] <= '9')) {

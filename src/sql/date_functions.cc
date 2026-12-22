@@ -160,10 +160,13 @@ class DateFunctionBinder {
     return Value(v.expr.DateDiff("millisecond", std::move(epoch)), Type::Int64);
   }
 
-  static Expr Floor(const Expr& value, int64_t width) {
-    const auto rest = value.Modulo(Lit(width));
-    return value.Subtract(IfElse(rest.Less(Lit(int64_t{0})), rest.Add(Lit(width)), rest));
+  // How far `value` lies above the last multiple of `width`, counted from `origin`. The width is
+  // at most a third of the largest number.
+  static Expr Above(const Expr& value, int64_t width, int64_t origin = 0) {
+    const int64_t shift = 2 * width - (origin % width + width) % width;
+    return value.Modulo(Lit(width)).Add(Lit(shift)).Modulo(Lit(width));
   }
+  static Expr Floor(const Expr& value, int64_t width) { return value.Subtract(Above(value, width)); }
 
   // Buckets of months start from January 2000 and all others from Monday, 3 January 2000,
   // as in DuckDB, so that weeks start on a Monday.
@@ -195,7 +198,7 @@ class DateFunctionBinder {
     }
     if (months && micros) Fail(width.pos, "time_bucket cannot mix months with days or time", ErrorCode::NotImplemented);
     if (months < 0 || micros < 0 || months + micros == 0) Fail(width.pos, "time_bucket requires a positive interval");
-    if (months > INT32_MAX || micros > INT64_MAX / 2) Fail(width.pos, "time_bucket interval is out of range");
+    if (months > INT32_MAX || micros > INT64_MAX / 3) Fail(width.pos, "time_bucket interval is out of range");
 
     Type type = v.type.is_date() ? Type::Date32 : v.type;
     const Expr value = v.type.is_date() ? AsDate(std::move(v)) : std::move(v.expr);
@@ -218,8 +221,11 @@ class DateFunctionBinder {
     if (type.is_date() && micros % kDay == 0)
       return Value(Lit(monday).DateAddDays(Floor(value.DateDiffDays(Lit(monday)), static_cast<int64_t>(micros / kDay))), type);
     const Type stamp = type.is_date() ? Type::TimestampUs() : type;
-    const auto origin = Lit(monday).Cast(stamp);
-    auto start = origin.DateAddInterval("microsecond", Floor(value.DateDiff("microsecond", origin), static_cast<int64_t>(micros)));
+    const auto epoch = Lit(std::chrono::sys_days{}).Cast(stamp);
+    const auto ticks = value.DateDiff("microsecond", epoch);
+    // Going down from the value reaches every bucket that the type can hold.
+    const Expr whole = stamp.unit() == TimeUnit::Nano ? epoch.DateAddInterval("microsecond", ticks) : value;
+    auto start = whole.DateAddInterval("microsecond", Above(ticks, static_cast<int64_t>(micros), monday.time_since_epoch().count() * kDay).Negate());
     // A TIMESTAMP(0) or TIMESTAMP(3) came back in microseconds.
     const Type fine = stamp.unit() == TimeUnit::Nano ? stamp : Type::Timestamp(TimeUnit::Micro, stamp.timezone());
     return Value(fine == type ? std::move(start) : SqlCast(std::move(start), fine, type, ast_.pos), type);
