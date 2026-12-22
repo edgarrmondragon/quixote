@@ -23,6 +23,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
+def describe(options: dict[str, str]) -> str:
+    """The options as a reader should see them."""
+    return ", ".join(f"{name.rsplit('.', 1)[-1]} = {value}" for name, value in options.items()) or "default settings"
+
+
 @dataclass(frozen=True)
 class Configuration:
     engine: str  # Runs bench_<engine>.py.
@@ -33,9 +38,7 @@ class Configuration:
 
     @property
     def settings(self) -> str:
-        """The options as a reader should see them."""
-        return ", ".join(f"{name.rsplit('.', 1)[-1]} = {value}" for name, value in self.options.items()) \
-            or "default settings"
+        return describe(self.options)
 
 
 CONFIGURATIONS = {

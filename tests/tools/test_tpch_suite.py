@@ -512,10 +512,30 @@ def test_a_chart_leaves_no_engine_out_silently(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import render_benchmark_charts as charts
 
-    directory = _scaling_dir(tmp_path, "new", "a" * 40, "cpu", [("duckdb", 64, 24.0), ("quixote-sql-open", 64, 11.0)])
-    with pytest.raises(ValueError, match="no line for quixote-sql-open"):
+    directory = _scaling_dir(tmp_path, "new", "a" * 40, "cpu", [("duckdb", 64, 24.0), ("clickhouse-local", 64, 31.0), ("quixote-sql-open", 64, 11.0)])
+    with pytest.raises(ValueError, match="no line for clickhouse"):
         charts.load_scaling(directory)
-    assert set(charts.load_scaling(directory, exclude_engines={"quixote-sql-open"})["totals"]) == {"duckdb"}
+    data = charts.load_scaling(directory, exclude_engines={"clickhouse-local"})
+    assert data["totals"] == {"duckdb": {64: 24.0}, "quixote-sql": {64: 11.0}}
+    assert "Quixote SQL aaaaaaa (opened scans)" in charts.render_scaling_svg(data, "light")
+
+
+def test_a_chart_names_the_settings_that_a_result_was_measured_with(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import render_benchmark_charts as charts
+
+    sweep = _scaling_dir(tmp_path, "sweep", "a" * 40, "cpu", [("duckdb-metadata-cache", 64, 24.0), ("duckdb-metadata-cache", 8, 90.0)])
+    measured = [f"duckdb-metadata-cache-{n}t.json" for n in (64, 8)]
+    # An older sweep, before engines.py changed: its caption says what it used.
+    for name in measured:
+        _edit_report(sweep, name, lambda r: r.update(settings={"options": {"older_option": "7"}}))
+    assert "DuckDB 1 (older_option = 7)" in charts.render_scaling_svg(charts.load_scaling(sweep), "light")
+    for name in measured:
+        _edit_report(sweep, name, lambda r: r.pop("settings"))
+    assert "DuckDB 1 (settings not recorded)" in charts.render_scaling_svg(charts.load_scaling(sweep), "light")
+    _edit_report(sweep, measured[0], lambda r: r.update(settings={"options": {}}))
+    with pytest.raises(ValueError, match="other settings at some thread counts"):
+        charts.load_scaling(sweep)
 
 
 def test_a_chart_names_the_files_that_were_read(tmp_path: Path):
