@@ -299,7 +299,7 @@ def count_reads(engines: list[str], threads: int, args: argparse.Namespace, pinn
     footers = file_reads.footer_starts((args.data_dir / "tables").rglob("*.parquet"))
     for engine in engines:
         # ClickHouse's own client runs all of a query's executions in one process, which has no marks.
-        if engine in recorded or engine.endswith("-vortex") or engine == "clickhouse-local":
+        if engine in recorded or engine.endswith("-vortex") or engine.startswith("clickhouse-local"):
             continue
         directory = args.out_dir / "reads"
         directory.mkdir(exist_ok=True)

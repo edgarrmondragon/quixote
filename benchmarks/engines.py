@@ -78,6 +78,16 @@ CONFIGURATIONS = {
         keeps="footers, schemas and row counts",
         link="https://clickhouse.com/docs/concepts/features/tools-and-utilities/clickhouse-local",
     ),
+    # Since version 26.5 a large join moves to disk before memory is full. On a laptop with
+    # 128 GB, Q9 of TPC-H SF 100 did so and took 84 s; with this setting it took 8.6 s.
+    # ClickBench has no joins.
+    "clickhouse-local-no-spill": Configuration(
+        "clickhouse",
+        "ClickHouse local (joins stay in memory)",
+        {"use_query_condition_cache": "0", "max_bytes_ratio_before_external_join": "0"},
+        keeps="footers, schemas and row counts",
+        link="https://clickhouse.com/docs/reference/settings/session-settings/max-bytes",
+    ),
 }
 
 
