@@ -377,26 +377,31 @@ def test_load_scaling_reads_one_sweep_and_names_its_commit(tmp_path: Path):
     assert len(notes) == 3
 
 
-def test_an_engine_is_drawn_in_its_fastest_configuration(tmp_path: Path):
+def test_a_chart_shows_one_named_configuration_of_an_engine(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import render_benchmark_charts as charts
 
     both = _scaling_dir(tmp_path, "both", "a" * 40, "cpu", [
-        ("duckdb", 8, 90.0), ("duckdb", 64, 24.0),
-        # Faster at the highest shared core count, which decides, and slower at 8.
-        ("duckdb-metadata-cache", 8, 95.0), ("duckdb-metadata-cache", 64, 18.0),
+        ("duckdb", 8, 90.0), ("duckdb", 64, 24.0), ("duckdb-metadata-cache", 8, 85.0), ("duckdb-metadata-cache", 64, 18.0),
     ])
-    data = charts.load_scaling(both)
-    assert data["totals"] == {"duckdb": {8: 95.0, 64: 18.0}}
-    svg = charts.render_scaling_svg(data, "light")
-    assert "DuckDB 1 (parquet_metadata_cache = true)" in svg
+    with pytest.raises(ValueError, match="duckdb and duckdb-metadata-cache; leave out all but one"):
+        charts.load_scaling(both)
+    for left_out, totals, settings in (("duckdb", {8: 85.0, 64: 18.0}, "parquet_metadata_cache = true"),
+                                       ("duckdb-metadata-cache", {8: 90.0, 64: 24.0}, "default settings")):
+        data = charts.load_scaling(both, exclude_engines={left_out})
+        assert data["totals"] == {"duckdb": totals}
+        assert f"DuckDB 1 ({settings})" in charts.render_scaling_svg(data, "light")
 
-    defaults = _scaling_dir(tmp_path, "defaults", "a" * 40, "cpu", [("duckdb", 64, 24.0)])
-    assert "DuckDB 1 (default settings)" in charts.render_scaling_svg(charts.load_scaling(defaults), "light")
 
-    apart = _scaling_dir(tmp_path, "apart", "a" * 40, "cpu", [("duckdb", 8, 90.0), ("duckdb-metadata-cache", 64, 18.0)])
-    with pytest.raises(ValueError, match="no core count in common"):
-        charts.load_scaling(apart)
+def test_a_chart_names_the_files_that_were_read(tmp_path: Path):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import render_benchmark_charts as charts
+
+    directory = _scaling_dir(tmp_path, "v2", "a" * 40, "cpu", [("duckdb", 64, 24.0)])
+    assert "published Parquet files" in charts.render_scaling_svg(charts.load_scaling(directory), "light")
+    rewrite = {"source_manifest_sha256": "0" * 64, "writer": "duckdb 2.1", "parquet_version": "V2"}
+    _rewrite(directory / "suite.json", lambda suite: suite.update(rewrite=rewrite))
+    assert "Parquet V2 files by duckdb 2.1" in charts.render_scaling_svg(charts.load_scaling(directory), "light")
 
 
 def test_load_scaling_draws_only_what_the_suite_recorded(tmp_path: Path):

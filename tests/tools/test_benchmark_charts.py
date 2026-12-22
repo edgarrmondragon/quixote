@@ -99,19 +99,22 @@ def _write_clickbench_suite(
     return directory
 
 
-def test_clickbench_draws_the_faster_duckdb_and_names_its_settings(tmp_path: Path) -> None:
-    suite = _write_clickbench_suite(tmp_path / "cb", engines=(
-        ("quixote-sql", "0.3.0", 250.0), ("duckdb", "2.0.1", 230.0), ("duckdb-metadata-cache", "2.0.1", 220.0)))
-    data = charts.load_clickbench(suite)
-    assert set(data["totals"]) == {"quixote-sql", "duckdb"}
-    assert data["reports"]["duckdb"][64]["engine"] == "duckdb-metadata-cache"
+def test_clickbench_charts_name_settings_and_refuse_mixed_ones(tmp_path: Path) -> None:
+    engines = (("quixote-sql", "0.3.0", 250.0), ("duckdb-metadata-cache", "2.0.1", 220.0))
+    cached = charts.load_clickbench(_write_clickbench_suite(tmp_path / "cached", engines=engines))
+    assert set(cached["totals"]) == {"quixote-sql", "duckdb"}
     named = "DuckDB 2.0.1 (parquet_metadata_cache = true)"
-    assert named in charts.render_clickbench_scaling_svg(data, "light")
-    assert named in charts.render_clickbench_summary_svg([("Host A", "64c", data, 64)], "light")
+    assert named in charts.render_clickbench_scaling_svg(cached, "light")
+    assert named in charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64)], "light")
 
     defaults = charts.load_clickbench(_write_clickbench_suite(tmp_path / "defaults"))
     with pytest.raises(ValueError, match="default settings.*differs from.*parquet_metadata_cache"):
-        charts.render_clickbench_summary_svg([("Host A", "64c", data, 64), ("Host B", "64c", defaults, 64)], "light")
+        charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64), ("Host B", "64c", defaults, 64)], "light")
+
+    rewrite = {"source_manifest_sha256": "0" * 64, "writer": "duckdb 2.1", "parquet_version": "V2"}
+    other_files = {**cached, "suite": {**cached["suite"], "rewrite": rewrite}}
+    with pytest.raises(ValueError, match="V2 files by duckdb 2.1, which differs from published Parquet files"):
+        charts.render_clickbench_summary_svg([("Host A", "64c", cached, 64), ("Host B", "64c", other_files, 64)], "light")
 
 
 def test_load_clickbench_rejects_noisy_linux_and_tampered_report(tmp_path):

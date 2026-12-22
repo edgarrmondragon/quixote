@@ -2,7 +2,7 @@
 
 Each engine runs with its default settings and with the best settings that its
 documentation offers for repeated queries on Parquet files. Results carry the
-names below. A ratio between Quixote and an engine uses its faster configuration.
+names below. A comparison that we publish uses DuckDB with its metadata cache.
 """
 from __future__ import annotations
 
