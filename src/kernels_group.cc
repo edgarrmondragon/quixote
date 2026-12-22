@@ -381,7 +381,7 @@ void AccumulateGroups(KernelScratch& scratch, const BoundPlan& plan, std::span<c
       // The bytes that a group stores are three loads away. Each step is fetched for a later row.
       const bool prefetch = StoresBytes(expr.op) && groups.size() >= kLargeGrouping;
       const auto& stored = groups.aggregate_storage.strings;
-      const auto ahead = [&](size_t row) { return &state[size_t(ids[std::min(row, rows - 1)]) * aggregates + c]; };
+      const auto ahead = [&](size_t row) { return &state[size_t(ids[std::min<size_t>(row, rows - 1)]) * aggregates + c]; };
       for (size_t r = 0; r < rows; ++r) {
         if (prefetch) {
           __builtin_prefetch(ahead(r + 24), 1, 1);
