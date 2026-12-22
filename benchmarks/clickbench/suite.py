@@ -44,7 +44,7 @@ from benchmarks.tpch.cpus import (
     turn_totals,
     wait_until_quiet,
 )
-from benchmarks.tpch.suite import host_environment, source_revision
+from benchmarks.tpch.suite import host_environment, source_revision, stop_with_engine
 
 DEFAULT_ENGINES = ("quixote-sql", "duckdb", "datafusion", "chdb")
 QUIXOTE_ENGINES = ("quixote-sql", "quixote-sql-vortex")
@@ -297,6 +297,7 @@ def main() -> None:
                         help="Share the machine: hold this lock file only while queries run, and let other "
                              "benchmarks that use it run between queries (not for the Quixote engines yet)")
     args = parser.parse_args()
+    stop_with_engine()
 
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus requires /proc/stat")

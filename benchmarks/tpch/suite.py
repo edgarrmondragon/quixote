@@ -243,6 +243,11 @@ def run_engine(cmd: list[str], env: dict, timeout: float | None) -> bool:
     return True
 
 
+def stop_with_engine() -> None:
+    """Leave through `run_engine` when this process is stopped, so that the engine does not go on alone."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+
+
 def is_recorded_report(path: Path, engine: str, threads: int, manifest: dict) -> bool:
     """True when `path` is a complete report that the manifest records exactly once, unchanged."""
     if not is_complete_report(path, engine, threads):
@@ -282,6 +287,7 @@ def main() -> None:
                         help="Share the machine: hold this lock file only while queries run, and let other "
                              "benchmarks that use it run between queries (not for the Quixote engines yet)")
     args = parser.parse_args()
+    stop_with_engine()
     if args.max_background_cpus is not None and busy_cpu_seconds([]) is None:
         parser.error("--max-background-cpus needs /proc/stat to measure other processes, "
                      "and this system has none; run without the limit")

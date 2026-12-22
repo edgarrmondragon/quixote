@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -463,6 +464,28 @@ def test_run_engine_stops_a_run_at_its_time_limit(tmp_path: Path):
     assert suite.run_engine([sys.executable, "-c", "pass"], dict(os.environ), timeout=30) is True
     with pytest.raises(subprocess.CalledProcessError):
         suite.run_engine([sys.executable, "-c", "raise SystemExit(3)"], dict(os.environ), timeout=30)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and process groups")
+def test_a_stopped_suite_stops_its_engine(tmp_path: Path):
+    started = tmp_path / "started"
+    os.mkfifo(started)
+    engine = f"import os, signal; f = open({str(started)!r}, 'w'); print(os.getpid(), file=f); f.close(); signal.pause()"
+    script = (
+        "import sys\n"
+        "from benchmarks.tpch import suite\n"
+        "suite.stop_with_engine()\n"
+        f"suite.run_engine([sys.executable, '-c', {engine!r}], {{}}, None)\n"
+    )
+    process = subprocess.Popen([sys.executable, "-c", script], cwd=REPO_ROOT)
+    pid = int(started.read_text())
+    process.terminate()
+    assert process.wait() != 0
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return  # The suite waited for its engine to end before it left.
+    pytest.fail("the engine outlived the suite")
 
 
 def test_monitored_cpus_include_the_other_threads_of_pinned_cores(tmp_path: Path, monkeypatch):
