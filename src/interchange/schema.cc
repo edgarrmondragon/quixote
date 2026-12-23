@@ -240,4 +240,10 @@ void WriteSchema(const Schema& schema, ArrowSchema* out) {
   }
   result.MoveTo(out);
 }
+void WriteSchema(const Field& field, ArrowSchema* out) {
+  Owned<ArrowSchema> result;
+  ArrowSchemaInit(&result.value);
+  WriteField(field, &result.value);
+  result.MoveTo(out);
+}
 }  // namespace quixote::detail::interop

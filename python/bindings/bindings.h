@@ -76,6 +76,8 @@ class PythonProducerError : public std::exception {
 };
 
 void BindTypes(nb::module_& module);
+nb::object ExportSchema(const Schema&);
+nb::object ExportSchema(const Field&);
 nb::object ExportBatch(const Batch&, nb::handle requested_schema);
 nb::object ExportResult(const Table&, nb::handle requested_schema);
 nb::object ExportCursor(PyStream&, nb::handle requested_schema);

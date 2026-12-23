@@ -85,8 +85,9 @@ See [Profile a query](profiling.md) for operator timings, memory use and executi
   `qe.col("amount") % 10` to compute a remainder.
 - Combine parenthesized comparisons with `&`, `|` and `~`.
 - Read `query.schema` (and `query.schema.names`) or call `query.explain()` to
-  inspect a plan before execution. Call `collect()`, `to_arrow()`, `to_polars()`
-  or `stream()` to read results. Use `sink_parquet(path)` or
+  inspect a plan before execution. Pass `query.schema` to `pa.schema()` to get
+  a PyArrow schema without running the query. Call `collect()`, `to_arrow()`,
+  `to_polars()` or `stream()` to read results. Use `sink_parquet(path)` or
   `write_parquet(path)` to write them to a file.
 - Convert a collected `Result` with `result.to_arrow()` or `result.to_polars()`
   (or pass it directly to `pa.table(result)` or `polars.DataFrame(result)`).

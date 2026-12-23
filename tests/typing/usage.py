@@ -53,6 +53,7 @@ def inspect_query(input: object, output: Path) -> None:
             assert_type(selected.sort("x", descending=True), qe.Query)
             assert_type(selected.sort("x", "previous", descending=[False, True]), qe.Query)
             assert_type(selected.schema.fields, tuple[qe.Field, ...])
+            assert_type(selected.schema.__arrow_c_schema__(), object)
             assert_type(selected.schema.metadata, tuple[tuple[bytes, bytes], ...])
             assert_type(selected.schema.fields[0].type.id, qe.TypeId)
             result = selected.collect(max_contexts=1)

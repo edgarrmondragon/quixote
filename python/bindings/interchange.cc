@@ -274,6 +274,16 @@ std::unique_ptr<PyQuery> FromArrow(PySession& session, nb::handle input) {
 std::unique_ptr<PyQuery> FromPolars(PySession& session, nb::handle input) {
   return FromArrow(session, input);
 }
+nb::object ExportSchema(const Schema& schema) {
+  auto capsule = NewCapsule<ArrowSchema>();
+  detail::interop::WriteSchema(schema, OutputPointer<ArrowSchema>(capsule));
+  return capsule;
+}
+nb::object ExportSchema(const Field& field) {
+  auto capsule = NewCapsule<ArrowSchema>();
+  detail::interop::WriteSchema(field, OutputPointer<ArrowSchema>(capsule));
+  return capsule;
+}
 nb::object ExportBatch(const Batch& batch, nb::handle requested_schema) {
   CheckRequested(requested_schema);
   auto schema = NewCapsule<ArrowSchema>();

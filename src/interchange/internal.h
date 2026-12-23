@@ -25,6 +25,7 @@ template <class T> struct Owned {
 void Check(int code, const ArrowError& error);
 Schema ReadSchema(const ArrowSchema* schema);
 void WriteSchema(const Schema& schema, ArrowSchema* out);
+void WriteSchema(const Field& field, ArrowSchema* out);
 Batch ReadArray(const ArrowSchema* schema, ArrowArray* array);
 void WriteArray(const Batch& batch, ArrowArray* out);
 // String/binary views, fixed-size binary, float16 and dictionary columns import as

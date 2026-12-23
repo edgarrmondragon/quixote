@@ -128,6 +128,8 @@ void BindTypes(nb::module_& module) {
       return Type::Decimal128(DecimalParameter(precision), DecimalParameter(scale));
     }, "precision"_a, "scale"_a,
                 "Exact decimal type with precision 1..38 and scale 0..precision.")
+    .def("__arrow_c_schema__", [](const Type& self) { return ExportSchema(Field{"", self, true, {}}); },
+         "Export this type as an unnamed, nullable Arrow schema PyCapsule.")
     .def("__eq__", [](Type self, Type other) { return self == other; }, nb::is_operator())
     .def("__repr__", &Type::ToString);
   nb::class_<Field>(module, "Field", "Read-only column name, type, nullability and ordered binary metadata pairs.")
@@ -136,6 +138,8 @@ void BindTypes(nb::module_& module) {
     .def_prop_ro("type", [](const Field& self) { return self.type; })
     .def_ro("nullable", &Field::nullable)
     .def_prop_ro("metadata", [](const Field& self) { return MetadataTuple(self.metadata); })
+    .def("__arrow_c_schema__", [](const Field& self) { return ExportSchema(self); },
+         "Export this field as an Arrow schema PyCapsule.")
     .def("__eq__", [](const Field& self, const Field& other) { return self == other; }, nb::is_operator())
     .def("__repr__", FieldName);
   nb::class_<Schema>(module, "Schema", "Read-only schema snapshot with fields and ordered (bytes, bytes) metadata.\nSnapshots compare by value, are unhashable and do not retain data buffers.")
@@ -154,6 +158,8 @@ void BindTypes(nb::module_& module) {
       return names;
     }, "Column names in schema order.")
     .def_prop_ro("metadata", [](const Schema& self) { return MetadataTuple(self.metadata); })
+    .def("__arrow_c_schema__", [](const Schema& self) { return ExportSchema(self); },
+         "Export this schema as an Arrow schema PyCapsule.")
     .def("__eq__", [](const Schema& self, const Schema& other) { return self == other; }, nb::is_operator())
     .def("__repr__", [](const Schema& self) {
       std::string result = "Schema([";
